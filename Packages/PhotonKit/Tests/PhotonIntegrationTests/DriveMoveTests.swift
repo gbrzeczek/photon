@@ -54,18 +54,18 @@ struct DriveMoveTests {
         let store = fixture.store
 
         // The old drive, indexed and organized.
-        let old = try DiskImage.create(in: fixture.directory, name: "old", label: "PHOTONOLD", megabytes: 64)
+        let old = try await DiskImage.create(in: fixture.directory, name: "old", label: "PHOTONOLD", megabytes: 64)
         defer { old.ensureDetached() }
         var options = SyntheticLibrary.Options()
         options.fileCount = 40
         options.duplicateInterval = 0
         options.filesPerFolder = 10
-        let writable = try old.attach()
-        _ = try SyntheticLibrary(options: options).generate(at: URL(fileURLWithPath: writable))
-        try old.detach()
+        let writable = try await old.attach()
+        _ = try await SyntheticLibrary(options: options).generateOffThePool(at: URL(fileURLWithPath: writable))
+        try await old.detach()
 
         let indexer = LibraryIndexer(store: store, extractor: MediaMetadataReader())
-        let oldMount = try old.attach(readOnly: true)
+        let oldMount = try await old.attach(readOnly: true)
         let oldReport = try await indexer.index(path: oldMount)
         let oldVolume = try #require(oldReport.volumeID)
         #expect(oldReport.failed == 0)
@@ -91,9 +91,9 @@ struct DriveMoveTests {
         #expect(before.smart.hashes.count == 2)
 
         // A new drive, with its own UUID, holding the same files in another layout, some renamed.
-        let new = try DiskImage.create(in: fixture.directory, name: "new", label: "PHOTONNEW", megabytes: 64)
+        let new = try await DiskImage.create(in: fixture.directory, name: "new", label: "PHOTONNEW", megabytes: 64)
         defer { new.ensureDetached() }
-        let newWritable = URL(fileURLWithPath: try new.attach())
+        let newWritable = URL(fileURLWithPath: try await new.attach())
         let oldFiles = try files(under: URL(fileURLWithPath: oldMount))
         #expect(oldFiles.count == 40)
         for (offset, path) in oldFiles.enumerated() {
@@ -103,13 +103,13 @@ struct DriveMoveTests {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: source, to: folder.appending(path: name))
         }
-        try new.detach()
+        try await new.detach()
 
         // The old drive goes away, as it would when replaced.
-        try old.detach(force: true)
+        try await old.detach(force: true)
         indexer.volumeDidUnmount(mountPoint: oldMount)
 
-        let newMount = try new.attach(readOnly: true)
+        let newMount = try await new.attach(readOnly: true)
         let newReport = try await indexer.index(path: newMount)
         let newVolume = try #require(newReport.volumeID)
         #expect(newVolume != oldVolume)
@@ -131,7 +131,7 @@ struct DriveMoveTests {
         #expect(folder.flags.filter { $0.contains(.favorite) }.count == 5)
 
         // With the old drive back as well, nothing changes, and the online one is still preferred.
-        _ = try old.attach(readOnly: true)
+        _ = try await old.attach(readOnly: true)
         let reconnected = try await indexer.connectKnownVolumes()
         #expect(Set(reconnected.connections.map(\.volume)) == [oldVolume, newVolume])
         #expect(try await store.assetCount() == 40)

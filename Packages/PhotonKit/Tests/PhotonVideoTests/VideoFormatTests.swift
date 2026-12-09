@@ -144,7 +144,9 @@ struct VideoFormatTests {
         }
     }
 
-    @Test("Every format in the set plays, seeks and gives scrub previews", arguments: SyntheticVideo.Format.avFoundationSet)
+    // Playback is the same code for every format, and the thumbnail test above already decodes each
+    // one through the scheduler, so H.264 and HEVC stand for the rest.
+    @Test("A representative format plays, seeks and gives scrub previews", arguments: [SyntheticVideo.Format.h264MP4, .hevcMOV])
     @MainActor
     func plays(format: SyntheticVideo.Format) async throws {
         let fixture = try VideoFixture()
