@@ -2,7 +2,7 @@
 
 A fast, native macOS browser for photos and videos in your own folders and on removable drives.
 
-> **Status: early development.** Early builds are on [GitHub Releases](https://github.com/gbrzeczek/photon/releases), made from every change to `main`. This README describes what Photon is being built to do. Follow progress in the [implementation plan](docs/PLAN.md).
+> **Status: early development.** Builds are on [GitHub Releases](https://github.com/gbrzeczek/photon/releases). See the [plan](docs/PLAN.md) for what's next.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/grid-dark.png">
@@ -17,24 +17,19 @@ Apple's Photos app is polished, but it wants to own your library. Finder sees yo
 
 Your files stay where they are. Photon doesn't import them, and it doesn't write its own files to your drives.
 
-## Planned features
+## Features
 
-- **Recursive browsing:** see a folder's photos together with everything in its subfolders.
-- **Full view that keeps your place:** open a photo, arrow through more, and return to the same spot in the list.
-- **Easy copying:** Cmd-C or the context menu, in tile, list and full view. Paste into Finder or straight into other apps.
-- **Flexible viewing:** list and tile views, with smooth tile resizing.
-- **Keyboard navigation:** move through the grid, list and full view with the arrow keys, with shortcuts for common actions.
-- **Organization:** favorites, albums, smart albums and tags.
-- **Sorting:** by date, name, size, type and duration.
-- **Removable media support:** unplug a drive and still browse its thumbnails, favorites and albums. Reconnect it and carry on where you left off, even if it mounts under a different name.
-- **Wide video support:** common formats through AVFoundation, and formats like MKV and WebM through a bundled fallback player.
-- **Performance:** built to stay smooth on large libraries, including on an external drive.
+- **Recursive browsing:** a folder's photos together with everything in its subfolders.
+- **Full view that keeps your place:** open a photo, arrow through more, and return to the same spot.
+- **Easy copying:** Cmd-C or the context menu, everywhere. Paste into Finder or straight into other apps.
+- **List and tile views,** with smooth tile resizing.
+- **Keyboard navigation** through grid, list and full view.
+- **Organization:** favorites, albums, smart albums, tags and search.
+- **Removable drives:** unplug a drive and still browse its thumbnails, favorites and albums. Reconnect it and carry on where you left off.
+- **Wide video support:** common formats through AVFoundation, and MKV, WebM, AVI and more through a bundled player.
+- **Fast on large libraries,** including on an external drive.
 
-### Later
-
-- Grouping duplicates and similar scenes into one browsable tile
-- Cloud backup of favorites
-- On-device face recognition
+**Later:** grouping similar scenes, cloud backup of favorites, and on-device face recognition.
 
 ## How it works
 
@@ -44,22 +39,9 @@ The library database and thumbnails live on your Mac, which is why a disconnecte
 
 **Built with:** Swift 6, SwiftUI, AppKit, AVFoundation, Vision, and SQLite through GRDB.
 
-## Roadmap
-
-1. Technical spikes for grid zooming, video, and volume identity
-2. Indexing foundation
-3. Grid and list views
-4. Full view and copying
-5. Removable media
-6. Favorites, albums and tags
-7. Video
-8. Polish and first release
-
-See [milestones](docs/PLAN.md#milestones) for the full list.
-
 ## Installation
 
-Download the DMG from the [latest release](https://github.com/gbrzeczek/photon/releases/latest), for macOS 26 or later. A new one is built from every change to `main`, so expect early-development builds.
+Download the DMG from the [latest release](https://github.com/gbrzeczek/photon/releases/latest), for macOS 26 or later.
 
 These builds are self-signed, not notarized by Apple, so macOS blocks the first launch. To open one, try launching Photon, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 

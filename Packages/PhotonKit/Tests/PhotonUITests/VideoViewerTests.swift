@@ -71,6 +71,19 @@ struct VideoViewerTests {
 
         var preview: TileVideoPreview { view.grid.videoPreview }
 
+        /// Rests the pointer on a tile until its preview plays. The grid ignores the pointer while its size eases or it
+        /// scrolls, and a reload can stop a preview that is starting, so one move isn't enough: move again each time.
+        func restUntilPlaying(row: Int) async throws -> Bool {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while ContinuousClock.now < deadline {
+                _ = view.grid.tick()
+                hover(row: row)
+                if preview.isPlaying { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return false
+        }
+
         func pressSpace() { press(" ", code: 49) }
         func pressEscape() { press("\u{1B}", code: 53) }
 
@@ -426,7 +439,7 @@ struct VideoViewerTests {
         _ = browser.view.grid.tick()
         browser.hover(row: 1)
         #expect(browser.preview.playback == nil)
-        #expect(try await until { browser.preview.isPlaying })
+        #expect(try await browser.restUntilPlaying(row: 1))
         let playback = try #require(browser.preview.playback)
         // Shown only with a frame, never as an empty layer, which draws black.
         #expect(playback.isShowingFrame)
@@ -460,7 +473,7 @@ struct VideoViewerTests {
         browser.hover(row: 1)
         browser.hover(row: 2)
         #expect(browser.preview.asset?.rawValue == browser.model.result.assetIDs[2])
-        #expect(try await until { browser.preview.isPlaying })
+        #expect(try await browser.restUntilPlaying(row: 2))
 
         browser.pressRight()
         #expect(browser.preview.playback == nil)
@@ -468,22 +481,12 @@ struct VideoViewerTests {
         // Tiles large enough that five of them scroll.
         browser.model.setTileSize(TileMetrics.maximumTile)
         // Nothing starts while the size eases, so the pointer keeps resting until it has.
-        #expect(
-            try await until {
-                _ = browser.view.grid.tick()
-                browser.hover(row: 1)
-                return browser.preview.isPlaying
-            })
+        #expect(try await browser.restUntilPlaying(row: 1))
         browser.view.grid.document.scroll(CGPoint(x: 0, y: 120))
         #expect(browser.preview.playback == nil)
         browser.view.grid.document.scroll(.zero)
 
-        #expect(
-            try await until {
-                _ = browser.view.grid.tick()
-                browser.hover(row: 1)
-                return browser.preview.isPlaying
-            })
+        #expect(try await browser.restUntilPlaying(row: 1))
         browser.model.openViewer()
         browser.viewer.finishTransitionForTesting()
         #expect(browser.preview.playback == nil)
@@ -515,7 +518,7 @@ struct VideoViewerTests {
         defer { browser.tearDown() }
         _ = browser.view.grid.tick()
         browser.hover(row: 1)
-        #expect(try await until { browser.preview.isPlaying })
+        #expect(try await browser.restUntilPlaying(row: 1))
 
         browser.model.settings.playsVideoPreviews = false
         browser.hover(row: 1)
@@ -526,6 +529,6 @@ struct VideoViewerTests {
 
         browser.model.settings.playsVideoPreviews = true
         browser.hover(row: 2)
-        #expect(try await until { browser.preview.isPlaying })
+        #expect(try await browser.restUntilPlaying(row: 2))
     }
 }
