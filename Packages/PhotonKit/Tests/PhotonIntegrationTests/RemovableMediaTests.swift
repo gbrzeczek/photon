@@ -26,9 +26,9 @@ struct RemovableMediaTests {
 
         deinit { try? FileManager.default.removeItem(at: directory) }
 
-        func image(name: String = "image", label: String, count: Int, videos: Bool = true) throws -> DiskImage {
-            let image = try DiskImage.create(in: directory, name: name, label: label, megabytes: 64)
-            let mount = try image.attach()
+        func image(name: String = "image", label: String, count: Int, videos: Bool = true) async throws -> DiskImage {
+            let image = try await DiskImage.create(in: directory, name: name, label: label, megabytes: 64)
+            let mount = try await image.attach()
             var options = SyntheticLibrary.Options()
             options.fileCount = count
             // The library's videos are headers with no frames, which only a generator without video
@@ -36,8 +36,8 @@ struct RemovableMediaTests {
             if !videos { options.videoInterval = 0 }
             options.duplicateInterval = 0
             options.filesPerFolder = 50
-            _ = try SyntheticLibrary(options: options).generate(at: URL(fileURLWithPath: mount))
-            try image.detach()
+            _ = try await SyntheticLibrary(options: options).generateOffThePool(at: URL(fileURLWithPath: mount))
+            try await image.detach()
             return image
         }
 
@@ -83,10 +83,10 @@ struct RemovableMediaTests {
     @Test("A forced detach and a reattach bring the same volume back, reading no file")
     func reconnect() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONBACK", count: 30)
+        let image = try await fixture.image(label: "PHOTONBACK", count: 30)
         defer { image.ensureDetached() }
         let opened = Counter()
-        let mountPoint = try image.attach(readOnly: true)
+        let mountPoint = try await image.attach(readOnly: true)
         let indexer = LibraryIndexer(
             store: fixture.store, extractor: MediaMetadataReader(),
             observer: { path in if !path.hasSuffix("/") { opened.add() } })
@@ -94,7 +94,7 @@ struct RemovableMediaTests {
         let volume = try #require(report.volumeID)
         #expect(indexer.access(to: volume) == .readOnly)
 
-        try image.detach(force: true)
+        try await image.detach(force: true)
         indexer.volumeDidUnmount(mountPoint: mountPoint)
         #expect(try await waitFor { indexer.access(to: volume) == .offline })
         #expect(indexer.scheduler(for: volume) == nil)
@@ -102,7 +102,7 @@ struct RemovableMediaTests {
         #expect(try await fixture.store.volumeSummaries().first?.fileCount == 30)
 
         let before = opened.count
-        let remounted = try image.attach(readOnly: true)
+        let remounted = try await image.attach(readOnly: true)
         let connected = try await indexer.connectKnownVolumes()
 
         #expect(connected.connections.map(\.volume) == [volume])
@@ -121,9 +121,9 @@ struct RemovableMediaTests {
     @Test("A mount lost with no notification is found by the next read, and the library hears about it")
     func lostWithoutNotification() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONLOST", count: 10)
+        let image = try await fixture.image(label: "PHOTONLOST", count: 10)
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
+        let mountPoint = try await image.attach()
         let indexer = fixture.indexer()
         let changes = Counter()
         indexer.setChangeHandler { changes.add() }
@@ -131,7 +131,7 @@ struct RemovableMediaTests {
         let volume = try #require(report.volumeID)
         let scheduler = try #require(indexer.scheduler(for: volume))
 
-        try image.detach(force: true)
+        try await image.detach(force: true)
         await #expect(throws: VolumeIOError.volumeUnavailable) {
             _ = try await scheduler.listDirectory("", priority: .visible)
         }
@@ -144,9 +144,9 @@ struct RemovableMediaTests {
     @Test("Ejecting a disk image during a run closes everything, and the image detaches")
     func ejectDuringRun() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONOUT", count: 300)
+        let image = try await fixture.image(label: "PHOTONOUT", count: 300)
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
+        let mountPoint = try await image.attach()
         let store = fixture.store
         var options = IndexOptions()
         options.batchSize = 16
@@ -161,13 +161,13 @@ struct RemovableMediaTests {
 
         try await indexer.eject(volume, using: VolumeEjector())
 
-        #expect(!image.isAttached)
+        #expect(await !image.isAttached)
         #expect(indexer.access(to: volume) == .offline)
         let report = try await run.value
         #expect(report.outcome == .volumeOffline)
         #expect(try await store.volumeSummaries().first?.failedCount == 0)
 
-        _ = try image.attach()
+        _ = try await image.attach()
         let mount = try #require(try await indexer.connectKnownVolumes().connections.first?.mount)
         #expect(try await indexer.rescan(mount: mount).outcome == .completed)
         #expect(try await store.volumeSummaries().first?.pendingCount == 0)
@@ -184,14 +184,14 @@ struct RemovableMediaTests {
     @Test("A clone beside its original is reported, and stays out of the library")
     func cloneReported() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONPAIR", count: 5)
+        let image = try await fixture.image(label: "PHOTONPAIR", count: 5)
         defer { image.ensureDetached() }
-        let clone = try image.clone(to: fixture.directory.appending(path: "pair.dmg"))
+        let clone = try await image.clone(to: fixture.directory.appending(path: "pair.dmg"))
         defer { clone.ensureDetached() }
-        let mountPoint = try image.attach()
+        let mountPoint = try await image.attach()
         let indexer = fixture.indexer()
         _ = try await indexer.index(path: mountPoint)
-        _ = try clone.attach(mountPoint: fixture.directory.appending(path: "pair"))
+        _ = try await clone.attach(mountPoint: fixture.directory.appending(path: "pair"))
 
         let report = try await indexer.connectKnownVolumes()
 
@@ -204,21 +204,24 @@ struct RemovableMediaTests {
     @Test("A renamed volume is found again at its new path")
     func renamed() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONOLDNM", count: 5)
+        let image = try await fixture.image(label: "PHOTONOLDNM", count: 5)
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
+        let mountPoint = try await image.attach()
         let indexer = fixture.indexer()
         let volume = try #require(try await indexer.index(path: mountPoint).volumeID)
 
         // Runs on this test's own image, and the mount point comes from attaching it just now.
-        let rename = Process()
-        rename.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
-        rename.arguments = ["rename", mountPoint, "PHOTONNEWNM"]
-        rename.standardOutput = Pipe()
-        rename.standardError = Pipe()
-        try rename.run()
-        rename.waitUntilExit()
-        try #require(rename.terminationStatus == 0)
+        let status = try await offThePool {
+            let rename = Process()
+            rename.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
+            rename.arguments = ["rename", mountPoint, "PHOTONNEWNM"]
+            rename.standardOutput = Pipe()
+            rename.standardError = Pipe()
+            try rename.run()
+            rename.waitUntilExit()
+            return rename.terminationStatus
+        }
+        try #require(status == 0)
 
         indexer.volumeDidRename(from: mountPoint)
         let report = try await indexer.connectKnownVolumes()
@@ -230,9 +233,9 @@ struct RemovableMediaTests {
     @Test("Thumbnails stop calmly at a forced detach, marking nothing as failed, and finish after a reattach")
     func thumbnailsAcrossDetach() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONTHMB", count: 120, videos: false)
+        let image = try await fixture.image(label: "PHOTONTHMB", count: 120, videos: false)
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach(readOnly: true)
+        let mountPoint = try await image.attach(readOnly: true)
         let store = fixture.store
         // A delay per read, or a fast disk finishes before the detach lands.
         final class Delay: Sendable { let isOn = Mutex(false) }
@@ -250,7 +253,7 @@ struct RemovableMediaTests {
         let progress = Counter()
         let run = Task { try await generator.runBackground(volume: volume, batchSize: 8) { _ in progress.add() } }
         #expect(try await waitFor { progress.count > 0 })
-        try image.detach(force: true)
+        try await image.detach(force: true)
         indexer.volumeDidUnmount(mountPoint: mountPoint)
         let first = try await run.value
 
@@ -259,7 +262,7 @@ struct RemovableMediaTests {
         let remaining = try await store.thumbnailBacklog(volume: volume)
 
         delay.isOn.withLock { $0 = false }
-        _ = try image.attach(readOnly: true)
+        _ = try await image.attach(readOnly: true)
         _ = try await indexer.connectKnownVolumes()
         let second = try await generator.runBackground(volume: volume)
         #expect(second.outcome == .completed)
@@ -271,17 +274,17 @@ struct RemovableMediaTests {
     @Test("Indexing a writable volume changes no byte that mounting it alone doesn't")
     func writableVolumeStaysIdentical() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONSAME", count: 40)
+        let image = try await fixture.image(label: "PHOTONSAME", count: 40)
         defer { image.ensureDetached() }
         // Each mount may stamp the volume by itself, so the control is a mount with no Photon in it.
-        _ = try image.attach()
-        try image.detach()
+        _ = try await image.attach()
+        try await image.detach()
         let control = try sha256(image.url)
-        _ = try image.attach()
-        try image.detach()
+        _ = try await image.attach()
+        try await image.detach()
         try #require(try sha256(image.url) == control, "Mounting alone changes this image, so this test can't tell.")
 
-        let mountPoint = try image.attach()
+        let mountPoint = try await image.attach()
         var options = IndexOptions()
         options.requiresReadOnlyExternal = false
         let indexer = LibraryIndexer(store: fixture.store, extractor: MediaMetadataReader(), options: options)
@@ -291,7 +294,7 @@ struct RemovableMediaTests {
         let packs = ThumbnailPackStore(store: fixture.store)
         let generator = ThumbnailGenerator(store: fixture.store, packs: packs, scheduler: { indexer.scheduler(for: $0) })
         _ = try await generator.runBackground(volume: volume)
-        try image.detach()
+        try await image.detach()
 
         #expect(try sha256(image.url) == control)
     }

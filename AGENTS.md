@@ -134,7 +134,8 @@ Use SwiftUI for the app shell and AppKit where large-scale performance or precis
 - Never commit personal photos or videos as fixtures.
 - Check removable media behavior on disk images, with `hdiutil detach -force` for a removed drive, and with injected I/O failures for what a disk image can't produce. Disk images use the same FSKit exFAT driver as the real drive. This is the user's decision, to protect the data on their drive, so no physical pull is required. See [Removable media checks](docs/PLAN.md#removable-media-checks) for what this can't show.
 - Never pull, unmount, eject, remount, write to or power-cycle the real drive, by any means, and never ask the user to. It stays mounted read-only, and reading from it for measurements is fine.
-- Disk image tests run one at a time, through `DiskImageGate`, so each one adds its whole run time to CI's. Add one only for what a folder on the internal disk or an injected I/O fault can't show, and not for what another disk image test already covers.
+- Disk image tests run two at a time at most, through `DiskImageGate`, so each one adds much of its run time to CI's. Add one only for what a folder on the internal disk or an injected I/O fault can't show, and not for what another disk image test already covers. `PHOTON_DISK_IMAGE_TESTS=<n>` changes the limit, for measuring.
+- Never block the cooperative pool from a test: run `hdiutil`, other processes, long file writes and clock waits through `DiskImage`'s async methods or `offThePool`. A hosted runner's pool has about three threads, and blocking them hung CI once.
 - Test Eject only on disk images. Only an app using its real library can eject anything else, so a run with `PHOTON_LIBRARY`, a test or a tool can't reach a real drive.
 - Only detach disk images that the current run created, and find them by image path with `hdiutil info`. Never detach by a guessed disk number.
 - For UI changes, run the app and check them in both light and dark mode.

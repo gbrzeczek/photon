@@ -25,8 +25,8 @@ struct DiskImageTests {
 
         deinit { try? FileManager.default.removeItem(at: directory) }
 
-        func image(name: String = "image", label: String, megabytes: Int = 64) throws -> DiskImage {
-            try DiskImage.create(in: directory, name: name, label: label, megabytes: megabytes)
+        func image(name: String = "image", label: String, megabytes: Int = 64) async throws -> DiskImage {
+            try await DiskImage.create(in: directory, name: name, label: label, megabytes: megabytes)
         }
 
         func indexer(configure: (inout IndexOptions) -> Void = { _ in }) -> LibraryIndexer {
@@ -74,22 +74,22 @@ struct DiskImageTests {
         }
     }
 
-    private func populate(_ mountPoint: String, count: Int, averageBytes: Int = 0, seed: UInt64 = 1) throws -> SyntheticLibrary.Manifest {
+    private func populate(_ mountPoint: String, count: Int, averageBytes: Int = 0, seed: UInt64 = 1) async throws -> SyntheticLibrary.Manifest {
         var options = SyntheticLibrary.Options()
         options.fileCount = count
         options.averageBytes = averageBytes
         options.seed = seed
         options.filesPerFolder = 50
-        return try SyntheticLibrary(options: options).generate(at: URL(fileURLWithPath: mountPoint))
+        return try await SyntheticLibrary(options: options).generateOffThePool(at: URL(fileURLWithPath: mountPoint))
     }
 
     @Test("Indexes a library, then rescans touch only what changed")
     func rescansTouchOnlyChanges() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONSCAN")
+        let image = try await fixture.image(label: "PHOTONSCAN")
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
-        let manifest = try populate(mountPoint, count: 300, averageBytes: 40_000)
+        let mountPoint = try await image.attach()
+        let manifest = try await populate(mountPoint, count: 300, averageBytes: 40_000)
         let indexer = fixture.indexer()
 
         let first = try await indexer.index(path: mountPoint)
@@ -132,9 +132,9 @@ struct DiskImageTests {
     @Test("The library can't live on the volume being indexed")
     func refusesLibraryOnScannedVolume() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONLIB")
+        let image = try await fixture.image(label: "PHOTONLIB")
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
+        let mountPoint = try await image.attach()
         let store = try LibraryStore(url: URL(fileURLWithPath: mountPoint + "/lib/Library.sqlite"))
         let indexer = LibraryIndexer(store: store, extractor: MediaMetadataReader())
         await #expect(throws: IndexingError.libraryOnScannedVolume) { _ = try await indexer.index(path: mountPoint) }
@@ -143,17 +143,17 @@ struct DiskImageTests {
     @Test("A remount at a different path is the same volume, and nothing is read again")
     func remountAtNewPath() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONMOVE")
+        let image = try await fixture.image(label: "PHOTONMOVE")
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
-        _ = try populate(mountPoint, count: 40)
+        let mountPoint = try await image.attach()
+        _ = try await populate(mountPoint, count: 40)
         let indexer = fixture.indexer()
         let first = try await indexer.index(path: mountPoint)
-        try image.detach()
+        try await image.detach()
         indexer.volumeDidUnmount(mountPoint: mountPoint)
         _ = fixture.paths.take()
 
-        let other = try image.attach(mountPoint: fixture.directory.appending(path: "elsewhere"))
+        let other = try await image.attach(mountPoint: fixture.directory.appending(path: "elsewhere"))
         #expect(other != mountPoint)
         let second = try await indexer.index(path: other)
 
@@ -167,18 +167,18 @@ struct DiskImageTests {
     @Test("A clone that has diverged gets its own row, and shared content keeps one asset")
     func divergedClone() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONDIV")
+        let image = try await fixture.image(label: "PHOTONDIV")
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
-        let manifest = try populate(mountPoint, count: 20)
+        let mountPoint = try await image.attach()
+        let manifest = try await populate(mountPoint, count: 20)
         let indexer = fixture.indexer()
         let first = try await indexer.index(path: mountPoint)
-        try image.detach()
+        try await image.detach()
         indexer.volumeDidUnmount(mountPoint: mountPoint)
 
-        let clone = try image.clone(to: fixture.directory.appending(path: "diverged.dmg"))
+        let clone = try await image.clone(to: fixture.directory.appending(path: "diverged.dmg"))
         defer { clone.ensureDetached() }
-        let cloneMount = try clone.attach()
+        let cloneMount = try await clone.attach()
         // Rearranging every file means the sample no longer matches by path.
         let base = URL(fileURLWithPath: cloneMount)
         try FileManager.default.moveItem(at: base.appending(path: "DCIM"), to: base.appending(path: "Rearranged"))
@@ -194,12 +194,12 @@ struct DiskImageTests {
     @Test("Pulling the drive mid-read stops the run calmly, and the next mount finishes the job")
     func forcedDetach() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONPULL")
+        let image = try await fixture.image(label: "PHOTONPULL")
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
-        _ = try populate(mountPoint, count: 600)
-        try image.detach()
-        let mounted = try image.attach()
+        let mountPoint = try await image.attach()
+        _ = try await populate(mountPoint, count: 600)
+        try await image.detach()
+        let mounted = try await image.attach()
 
         let store = fixture.store
         let indexer = fixture.slowIndexer()
@@ -209,7 +209,7 @@ struct DiskImageTests {
                 let summary = try await store.volumeSummaries().first
                 return (summary?.fileCount ?? 0) == 600 && (summary?.pendingCount ?? 600) < 590
             })
-        try image.detach(force: true)
+        try await image.detach(force: true)
 
         let report = try await run.value
         #expect(report.outcome == .volumeOffline)
@@ -218,7 +218,7 @@ struct DiskImageTests {
         #expect(summary.fileCount == 600)
         #expect(summary.pendingCount > 0)
 
-        let remounted = try image.attach()
+        let remounted = try await image.attach()
         let resumed = try await indexer.index(path: remounted)
         #expect(resumed.outcome == .completed)
         #expect(resumed.volumeID == report.volumeID)
@@ -230,12 +230,12 @@ struct DiskImageTests {
     @Test("A refused unmount is a false alarm, and work carries on")
     func refusedUnmount() async throws {
         let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONBUSY")
+        let image = try await fixture.image(label: "PHOTONBUSY")
         defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
-        let manifest = try populate(mountPoint, count: 300)
-        try image.detach()
-        let mounted = try image.attach()
+        let mountPoint = try await image.attach()
+        let manifest = try await populate(mountPoint, count: 300)
+        try await image.detach()
+        let mounted = try await image.attach()
 
         // Another app holds a file open, so the unmount below can't succeed.
         let holder = try FileHandle(forReadingFrom: URL(fileURLWithPath: mounted).appending(path: manifest.files[0]))
@@ -251,7 +251,7 @@ struct DiskImageTests {
             })
 
         indexer.volumeWillUnmount(mountPoint: mounted)
-        #expect(throws: (any Error).self) { try image.detach() }
+        await #expect(throws: (any Error).self) { try await image.detach() }
 
         let report = try await run.value
         #expect(report.outcome == .completed)

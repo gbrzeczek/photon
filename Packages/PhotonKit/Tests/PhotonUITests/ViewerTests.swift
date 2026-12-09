@@ -416,15 +416,15 @@ struct ViewerFilesTests {
     private func make(count: Int = 12, videos: Int = 0) async throws -> Setup {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "photon-viewer-\(UUID().uuidString)")
-        let image = try DiskImage.create(in: directory, label: "PHOTONVIEW", megabytes: 128)
+        let image = try await DiskImage.create(in: directory, label: "PHOTONVIEW", megabytes: 128)
         var options = SyntheticLibrary.Options()
         options.fileCount = count
         options.duplicateInterval = 0
         options.videoInterval = videos
-        let first = try image.attach()
-        try SyntheticLibrary(options: options).generate(at: URL(fileURLWithPath: first).appending(path: "media"))
-        try image.detach()
-        let mount = try image.attach(readOnly: true)
+        let first = try await image.attach()
+        try await SyntheticLibrary(options: options).generateOffThePool(at: URL(fileURLWithPath: first).appending(path: "media"))
+        try await image.detach()
+        let mount = try await image.attach(readOnly: true)
 
         let url = directory.appending(path: "library/Library.sqlite")
         let handle = try await Task.detached { try BrowserLibrary.open(url: url) }.value

@@ -1,8 +1,8 @@
 import PhotonTestSupport
 import Testing
 
-/// Runs a test, or every test in a suite, only while no other disk image test is running in the
-/// process. See `DiskImageGate`.
+/// Runs a test, or every test in a suite, only while fewer than `DiskImageGate`'s limit of other disk
+/// image tests are running in the process.
 struct DiskImageTrait: TestTrait, SuiteTrait, TestScoping {
     var isRecursive: Bool { true }
 
@@ -16,6 +16,6 @@ struct DiskImageTrait: TestTrait, SuiteTrait, TestScoping {
 }
 
 extension Trait where Self == DiskImageTrait {
-    /// Uses disk images, so it waits for any other test that does.
+    /// Uses disk images, so it waits while too many other tests that do are running.
     static var usesDiskImages: Self { Self() }
 }

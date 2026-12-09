@@ -62,18 +62,18 @@ struct RemovableMediaBrowserTests {
         }
     }
 
-    private func makeImage(count: Int = 12, label: String, readOnly: Bool = true) throws -> Setup {
+    private func makeImage(count: Int = 12, label: String, readOnly: Bool = true) async throws -> Setup {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "photon-disconnect-\(UUID().uuidString)")
-        let image = try DiskImage.create(in: directory, label: label, megabytes: 128)
+        let image = try await DiskImage.create(in: directory, label: label, megabytes: 128)
         var options = SyntheticLibrary.Options()
         options.fileCount = count
         options.duplicateInterval = 0
         options.videoInterval = 0
-        let first = try image.attach()
-        try SyntheticLibrary(options: options).generate(at: URL(fileURLWithPath: first).appending(path: "media"))
-        try image.detach()
-        return Setup(directory: directory, image: image, mount: try image.attach(readOnly: readOnly))
+        let first = try await image.attach()
+        try await SyntheticLibrary(options: options).generateOffThePool(at: URL(fileURLWithPath: first).appending(path: "media"))
+        try await image.detach()
+        return Setup(directory: directory, image: image, mount: try await image.attach(readOnly: readOnly))
     }
 
     private func openBrowser(_ setup: Setup, options: IndexOptions = BrowserLibrary.defaultOptions) async throws -> Browser {
@@ -107,7 +107,7 @@ struct RemovableMediaBrowserTests {
 
     @Test("Disconnecting keeps the place, the viewer and the picture, and reconnecting sharpens it again")
     func disconnectAndReconnect() async throws {
-        let setup = try makeImage(label: "PHOTONCYCLE")
+        let setup = try await makeImage(label: "PHOTONCYCLE")
         defer { setup.tearDown() }
         let browser = try await openBrowser(setup)
         defer { browser.close() }
@@ -117,7 +117,7 @@ struct RemovableMediaBrowserTests {
         browser.model.openViewer()
         #expect(try await until { browser.view.viewer.isShowingPreviewOrBetterForTesting })
 
-        try setup.image.detach(force: true)
+        try await setup.image.detach(force: true)
 
         // The system's own events bring this about. Nothing here calls the indexer.
         #expect(try await until { browser.library.onlineVolumes.isEmpty })
@@ -133,7 +133,7 @@ struct RemovableMediaBrowserTests {
         #expect(!browser.view.viewer.isShowingPreviewOrBetterForTesting)
         #expect(browser.model.viewerStatus == "9 of 12")
 
-        setup.mount = try setup.image.attach(readOnly: true)
+        setup.mount = try await setup.image.attach(readOnly: true)
 
         #expect(try await until { !browser.library.onlineVolumes.isEmpty })
         #expect(browser.model.scopeAccess == .readOnly)
@@ -145,7 +145,7 @@ struct RemovableMediaBrowserTests {
 
     @Test("What changed while the drive was away arrives on reconnect, and the place stays")
     func changesOnReconnect() async throws {
-        let setup = try makeImage(label: "PHOTONNEWF", readOnly: false)
+        let setup = try await makeImage(label: "PHOTONNEWF", readOnly: false)
         defer { setup.tearDown() }
         let browser = try await openBrowser(setup)
         defer { browser.close() }
@@ -153,23 +153,23 @@ struct RemovableMediaBrowserTests {
         browser.model.select(row: 5)
         let asset = browser.model.selection.currentAsset
 
-        try setup.image.detach()
+        try await setup.image.detach()
         #expect(try await until { browser.library.onlineVolumes.isEmpty })
 
         // A scratch mount, away from the library's eyes, changes the image.
         let elsewhere = setup.directory.appending(path: "elsewhere")
-        let scratch = try setup.image.attach(mountPoint: elsewhere)
+        let scratch = try await setup.image.attach(mountPoint: elsewhere)
         try SyntheticMedia.jpeg()?.write(to: URL(fileURLWithPath: scratch + "/media/arrived.JPG"))
-        try setup.image.detach()
+        try await setup.image.detach()
 
-        setup.mount = try setup.image.attach()
+        setup.mount = try await setup.image.attach()
         #expect(try await until { browser.model.itemCount == 13 })
         #expect(browser.model.selection.currentAsset == asset)
     }
 
     @Test("Eject takes the volume offline, and the browser carries on")
     func eject() async throws {
-        let setup = try makeImage(label: "PHOTONEJCT")
+        let setup = try await makeImage(label: "PHOTONEJCT")
         defer { setup.tearDown() }
         let browser = try await openBrowser(setup)
         defer { browser.close() }
@@ -180,7 +180,7 @@ struct RemovableMediaBrowserTests {
         browser.model.ejectVolume()
 
         #expect(try await until { browser.model.scopeAccess == .offline })
-        #expect(try await until { !setup.image.isAttached })
+        #expect(try await until { await !setup.image.isAttached })
         #expect(try await until { browser.model.notice?.contains("ejected") == true })
         #expect(!browser.model.canEjectVolume)
         #expect(browser.model.itemCount == 12)
@@ -189,7 +189,7 @@ struct RemovableMediaBrowserTests {
 
     @Test("An eject refused because another app is using the volume changes nothing, and says so")
     func refusedEject() async throws {
-        let setup = try makeImage(label: "PHOTONBUSYE")
+        let setup = try await makeImage(label: "PHOTONBUSYE")
         defer { setup.tearDown() }
         let browser = try await openBrowser(setup)
         defer { browser.close() }
@@ -203,7 +203,7 @@ struct RemovableMediaBrowserTests {
         browser.model.ejectVolume()
 
         #expect(try await until { browser.model.notice?.contains("couldn't be ejected") == true })
-        #expect(setup.image.isAttached)
+        #expect(await setup.image.isAttached)
         #expect(try await until { browser.model.scopeAccess == .readOnly })
     }
 
@@ -218,7 +218,7 @@ struct RemovableMediaBrowserTests {
 
     @Test("Offline, Show in Finder is disabled and Copy isn't")
     func offlineMenu() async throws {
-        let setup = try makeImage(label: "PHOTONMENU")
+        let setup = try await makeImage(label: "PHOTONMENU")
         defer { setup.tearDown() }
         let browser = try await openBrowser(setup)
         defer { browser.close() }
@@ -226,7 +226,7 @@ struct RemovableMediaBrowserTests {
         browser.model.select(row: 0)
         #expect(BrowserContextMenu.make(model: browser.model).item(withTitle: "Show in Finder")?.isEnabled == true)
 
-        try setup.image.detach(force: true)
+        try await setup.image.detach(force: true)
         #expect(try await until { browser.library.onlineVolumes.isEmpty })
 
         let menu = BrowserContextMenu.make(model: browser.model)
@@ -270,7 +270,7 @@ struct RemovableMediaBrowserTests {
         options.faults = { operation, _ in
             operation == .read && stall.isOn.withLock({ $0 }) ? .stall(.seconds(3)) : nil
         }
-        let setup = try makeImage(label: "PHOTONSLOW")
+        let setup = try await makeImage(label: "PHOTONSLOW")
         defer { setup.tearDown() }
         let browser = try await openBrowser(setup, options: options)
         defer { browser.close() }
@@ -294,7 +294,7 @@ struct RemovableMediaBrowserTests {
 
     @Test("A session comes back after a restart with the drive disconnected")
     func restoreOffline() async throws {
-        let setup = try makeImage(count: 200, label: "PHOTONREST")
+        let setup = try await makeImage(count: 200, label: "PHOTONREST")
         defer { setup.tearDown() }
         let first = try await openBrowser(setup)
         try await addMedia(first, setup, count: 200)
@@ -311,7 +311,7 @@ struct RemovableMediaBrowserTests {
         first.model.saveSessionBeforeQuit()
         first.close()
 
-        try setup.image.detach(force: true)
+        try await setup.image.detach(force: true)
 
         let second = try await openBrowser(setup)
         defer { second.close() }
@@ -329,7 +329,7 @@ struct RemovableMediaBrowserTests {
 
     @Test("Nothing selected stays nothing selected, wherever the view was")
     func restoreNoSelection() async throws {
-        let setup = try makeImage(count: 40, label: "PHOTONNONE")
+        let setup = try await makeImage(count: 40, label: "PHOTONNONE")
         defer { setup.tearDown() }
         let first = try await openBrowser(setup)
         try await addMedia(first, setup, count: 40)
@@ -345,7 +345,7 @@ struct RemovableMediaBrowserTests {
 
     @Test("Your place on screen comes back even when the current item is far from it")
     func restoreScrolledAway() async throws {
-        let setup = try makeImage(count: 200, label: "PHOTONSCRL")
+        let setup = try await makeImage(count: 200, label: "PHOTONSCRL")
         defer { setup.tearDown() }
         let first = try await openBrowser(setup)
         try await addMedia(first, setup, count: 200)
@@ -371,7 +371,7 @@ struct RemovableMediaBrowserTests {
 
     @Test("A saved folder that has gone from the library leaves for one that hasn't")
     func vanishedFolder() async throws {
-        let setup = try makeImage(label: "PHOTONVANI")
+        let setup = try await makeImage(label: "PHOTONVANI")
         defer { setup.tearDown() }
         let browser = try await openBrowser(setup)
         defer { browser.close() }
@@ -395,13 +395,13 @@ struct RemovableMediaBrowserTests {
 
     @Test("An offline folder stays where it is")
     func offlineFolderStays() async throws {
-        let setup = try makeImage(label: "PHOTONSTAY")
+        let setup = try await makeImage(label: "PHOTONSTAY")
         defer { setup.tearDown() }
         let browser = try await openBrowser(setup)
         defer { browser.close() }
         try await addMedia(browser, setup, count: 12)
         let scope = browser.model.scope
-        try setup.image.detach(force: true)
+        try await setup.image.detach(force: true)
         #expect(try await until { browser.library.onlineVolumes.isEmpty })
         browser.model.leaveVanishedFolder()
         #expect(browser.model.scope == scope)

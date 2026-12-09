@@ -39,15 +39,15 @@ struct VideoRemovableMediaTests {
                     to: staging.appending(path: "clip-\(index).\(format.fileExtension)"), format: format,
                     options: options)
             }
-            let image = try DiskImage.create(in: directory, label: "PHOTONVIDEO", megabytes: 64)
+            let image = try await DiskImage.create(in: directory, label: "PHOTONVIDEO", megabytes: 64)
             do {
-                let mount = try image.attach()
+                let mount = try await image.attach()
                 for name in try FileManager.default.contentsOfDirectory(atPath: staging.path) {
                     try FileManager.default.copyItem(
                         at: staging.appending(path: name), to: URL(fileURLWithPath: mount).appending(path: name))
                 }
-                try image.detach()
-                return (image, try image.attach(readOnly: true))
+                try await image.detach()
+                return (image, try await image.attach(readOnly: true))
             } catch {
                 image.ensureDetached()
                 throw error
@@ -55,13 +55,13 @@ struct VideoRemovableMediaTests {
         }
 
         /// An image holding the fallback's clips, attached read-only.
-        func image(clips: [FallbackClip]) throws -> (DiskImage, String) {
-            let image = try DiskImage.create(in: directory, label: "PHOTONMPV", megabytes: 64)
+        func image(clips: [FallbackClip]) async throws -> (DiskImage, String) {
+            let image = try await DiskImage.create(in: directory, label: "PHOTONMPV", megabytes: 64)
             do {
-                let mount = try image.attach()
+                let mount = try await image.attach()
                 for clip in clips { try clip.copy(to: URL(fileURLWithPath: mount)) }
-                try image.detach()
-                return (image, try image.attach(readOnly: true))
+                try await image.detach()
+                return (image, try await image.attach(readOnly: true))
             } catch {
                 image.ensureDetached()
                 throw error
@@ -106,7 +106,7 @@ struct VideoRemovableMediaTests {
 
         indexer.volumeWillUnmount(mountPoint: mount)
         #expect(await until { scheduler.statistics.openHandles == 0 })
-        try image.detach(force: true)
+        try await image.detach(force: true)
         indexer.volumeDidUnmount(mountPoint: mount)
         #expect(indexer.scheduler(for: volume) == nil)
 
@@ -116,7 +116,7 @@ struct VideoRemovableMediaTests {
         #expect(await until { stale.status != .loading })
         #expect(stale.status == .unavailable)
 
-        _ = try image.attach(readOnly: true)
+        _ = try await image.attach(readOnly: true)
         _ = try await indexer.connectKnownVolumes()
         let fresh = try #require(indexer.scheduler(for: volume))
         let again = AVFoundationEngine().makePlayback(for: VideoSource(instance, scheduler: fresh))
@@ -134,7 +134,7 @@ struct VideoRemovableMediaTests {
     @MainActor
     func fallbackDetachDuringPlayback() async throws {
         let fixture = try Fixture()
-        let (image, mount) = try fixture.image(clips: [.h264MKV, .mpeg4AVI])
+        let (image, mount) = try await fixture.image(clips: [.h264MKV, .mpeg4AVI])
         defer { image.ensureDetached() }
         let indexer = LibraryIndexer(store: fixture.store, extractor: StandardMetadataReader())
         let volume = try #require(try await indexer.index(path: mount).volumeID)
@@ -155,7 +155,7 @@ struct VideoRemovableMediaTests {
         // handle between reads.
         indexer.volumeWillUnmount(mountPoint: mount)
         #expect(await until { scheduler.statistics.openHandles == 0 })
-        try image.detach(force: true)
+        try await image.detach(force: true)
         indexer.volumeDidUnmount(mountPoint: mount)
 
         let other = try await fixture.instance(volume, named: FallbackClip.mpeg4AVI.fileName)
@@ -164,7 +164,7 @@ struct VideoRemovableMediaTests {
         #expect(await until { stale.status != .loading })
         #expect(stale.status == .unavailable)
 
-        _ = try image.attach(readOnly: true)
+        _ = try await image.attach(readOnly: true)
         _ = try await indexer.connectKnownVolumes()
         let fresh = try #require(indexer.scheduler(for: volume))
         let again = MpvEngine().makePlayback(for: VideoSource(instance, scheduler: fresh))

@@ -46,15 +46,15 @@ struct AddFolderTests {
     func addFolderReadOnly() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "photon-add-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let image = try DiskImage.create(in: directory, label: "PHOTONADD", megabytes: 64)
-        var mount = try image.attach()
+        let image = try await DiskImage.create(in: directory, label: "PHOTONADD", megabytes: 64)
+        var mount = try await image.attach()
         defer { image.ensureDetached() }
         var options = SyntheticLibrary.Options()
         options.fileCount = 40
         options.duplicateInterval = 0
-        let manifest = try SyntheticLibrary(options: options).generate(at: URL(fileURLWithPath: mount).appending(path: "media"))
-        try image.detach()
-        mount = try image.attach(readOnly: true)
+        let manifest = try await SyntheticLibrary(options: options).generateOffThePool(at: URL(fileURLWithPath: mount).appending(path: "media"))
+        try await image.detach()
+        mount = try await image.attach(readOnly: true)
         let before = try Data(contentsOf: URL(fileURLWithPath: mount).appending(path: "media").appending(path: manifest.files[0]))
 
         let (library, model, view, window) = try await makeBrowser(directory)
@@ -90,14 +90,14 @@ struct AddFolderTests {
     func offlineBrowsing() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "photon-offline-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let image = try DiskImage.create(in: directory, label: "PHOTONOFF", megabytes: 64)
-        let mount = try image.attach()
+        let image = try await DiskImage.create(in: directory, label: "PHOTONOFF", megabytes: 64)
+        let mount = try await image.attach()
         defer { image.ensureDetached() }
         var options = SyntheticLibrary.Options()
         options.fileCount = 12
         options.duplicateInterval = 0
         options.videoInterval = 0
-        try SyntheticLibrary(options: options).generate(at: URL(fileURLWithPath: mount).appending(path: "media"))
+        try await SyntheticLibrary(options: options).generateOffThePool(at: URL(fileURLWithPath: mount).appending(path: "media"))
 
         let (library, model, view, window) = try await makeBrowser(directory)
         defer {
@@ -109,7 +109,7 @@ struct AddFolderTests {
         let volume = try #require(library.onlineVolumes.first)
         #expect(try await until { try await library.store.thumbnailBacklog(volume: volume) == 0 })
 
-        try image.detach()
+        try await image.detach()
         library.indexer.volumeDidUnmount(mountPoint: mount)
         library.loader.cache.remove(asset: AssetID(rawValue: model.result.assetIDs[0]))
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
