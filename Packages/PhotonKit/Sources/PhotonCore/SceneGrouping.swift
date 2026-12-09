@@ -17,13 +17,42 @@ public enum ScenePrints {
         return vector.map { $0 / length }
     }
 
+    /// IEEE half floats, converted by vImage rather than Swift's `Float16`, which doesn't exist on Intel
+    /// Macs. The bytes are the same on both.
     static func encode(_ vector: [Float]) -> Data {
-        var halves = vector.map { Float16($0) }
-        return Data(bytes: &halves, count: halves.count * MemoryLayout<Float16>.size)
+        var halves = [UInt16](repeating: 0, count: vector.count)
+        vector.withUnsafeBufferPointer { source in
+            halves.withUnsafeMutableBufferPointer { target in
+                var from = vImage_Buffer(
+                    data: UnsafeMutableRawPointer(mutating: source.baseAddress), height: 1,
+                    width: vImagePixelCount(vector.count), rowBytes: vector.count * MemoryLayout<Float>.size)
+                var to = vImage_Buffer(
+                    data: target.baseAddress, height: 1, width: vImagePixelCount(vector.count),
+                    rowBytes: vector.count * MemoryLayout<UInt16>.size)
+                _ = vImageConvert_PlanarFtoPlanar16F(&from, &to, vImage_Flags(kvImageNoFlags))
+            }
+        }
+        return halves.withUnsafeBytes { Data($0) }
     }
 
-    static func decode(_ data: Data) -> [Float16] {
-        data.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)) }
+    static func decode(_ data: Data) -> [Float] {
+        let count = data.count / MemoryLayout<UInt16>.size
+        guard count > 0 else { return [] }
+        var halves = [UInt16](repeating: 0, count: count)
+        _ = halves.withUnsafeMutableBytes { data.copyBytes(to: $0) }
+        var floats = [Float](repeating: 0, count: count)
+        halves.withUnsafeMutableBufferPointer { source in
+            floats.withUnsafeMutableBufferPointer { target in
+                var from = vImage_Buffer(
+                    data: source.baseAddress, height: 1, width: vImagePixelCount(count),
+                    rowBytes: count * MemoryLayout<UInt16>.size)
+                var to = vImage_Buffer(
+                    data: target.baseAddress, height: 1, width: vImagePixelCount(count),
+                    rowBytes: count * MemoryLayout<Float>.size)
+                _ = vImageConvert_Planar16FtoPlanarF(&from, &to, vImage_Flags(kvImageNoFlags))
+            }
+        }
+        return floats
     }
 
     /// A fixed Gaussian projection, the same in every library and every run, so stored sketches stay
@@ -68,13 +97,13 @@ public enum ScenePrints {
     }
 
     /// Squared Euclidean distance between two prints of the same length.
-    static func distanceSquared(_ a: ArraySlice<Float16>, _ b: ArraySlice<Float16>) -> Float {
+    static func distanceSquared(_ a: ArraySlice<Float>, _ b: ArraySlice<Float>) -> Float {
         guard a.count == b.count else { return .infinity }
         var sum: Float = 0
         var i = a.startIndex
         var j = b.startIndex
         while i < a.endIndex {
-            let difference = Float(a[i]) - Float(b[j])
+            let difference = a[i] - b[j]
             sum += difference * difference
             i += 1
             j += 1

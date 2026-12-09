@@ -194,18 +194,18 @@ extension LibraryStore {
                         shape: min(width, height) > 0 ? Float(max(width, height)) / Float(min(width, height)) : 0,
                         pixels: width * height, isFavorite: row[7], aesthetics: Float(row[2] as Double? ?? 0),
                         isUtility: row[3]))
-                sketches += sketch.map(Float.init)
+                sketches += sketch
             }
             return (items, sketches)
         }
     }
 
     /// Full prints for the items at `indices`, in batches.
-    private func scenePrints(of indices: Set<Int>, items: [SceneGrouping.Item]) async throws -> [Int: [Float16]] {
+    private func scenePrints(of indices: Set<Int>, items: [SceneGrouping.Item]) async throws -> [Int: [Float]] {
         guard !indices.isEmpty else { return [:] }
         let sorted = indices.sorted()
         return try await pool.read { db in
-            var prints: [Int: [Float16]] = [:]
+            var prints: [Int: [Float]] = [:]
             prints.reserveCapacity(sorted.count)
             var start = 0
             while start < sorted.count {
