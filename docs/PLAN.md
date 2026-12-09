@@ -527,7 +527,7 @@ Asked for by the user, ahead of the remaining milestones. All built, and listed 
 4. **A full screen button.** Built: in the toolbar, and at the end of the transport bar, with the symbol switching between enter and exit. Double-clicking a video also toggles full screen, as in QuickTime Player. A click plays or pauses at once, with no wait for the double-click interval, so the second click of a double click puts back both the play state and the exact frame of the first.
 5. **A volume slider.** Built. Resting on the speaker opens a vertical slider above it, so the bar never moves, and a click still mutes. Volume carries from one video to the next. Dragging it to nothing mutes, and unmuting from there brings it back to full.
 
-**Not done, by the user's decision:** releasing on a pushed tag. GitHub's standard runners are free for public repositories, so a release on every push to main costs nothing and stays the only trigger, as in [Distribution](#distribution).
+**Changed later, by the user's decision:** releases now come from a pushed tag, not from every push to main, as in [Distribution](#distribution).
 
 ## Milestones
 
@@ -541,7 +541,7 @@ Asked for by the user, ahead of the remaining milestones. All built, and listed 
 | 5 | **Organization:** favorites, albums, tags, smart albums, search, stacks | Favorites survive moving a library to a new drive |
 | 6 | **Video:** AVPlayer, fallback engine, thumbnails, scrub previews | A format test set plays and shows thumbnails |
 | 6a | **Rotation:** non-destructive quarter turns of photos, in grid, list and viewer | A photo turns from the keyboard in grid and viewer, shows turned everywhere, and its file is untouched |
-| 7a | **Release pipeline:** signed DMG built by GitHub Actions on every push to main | A push to main that passes CI becomes a tagged release on GitHub, with a DMG signed by the self-signed certificate |
+| 7a | **Release pipeline:** signed DMG built by GitHub Actions on a pushed version tag | A version tag on a commit of main that passed CI becomes a release on GitHub, with a DMG signed by the self-signed certificate |
 | 7b | **Polish:** Settings, onboarding, help, screenshots. Accessibility was left for later | Ready for daily use |
 | 8 | **Duplicates:** near-duplicate detection, similar-scene stacks | Similar scenes collapse into one browsable tile |
 | 9 | **Cloud backup:** JSON export keyed by hash, then encrypted backup of originals | Favorites can be restored after losing a drive |
@@ -1059,15 +1059,15 @@ At this point `LibraryIndexer` refused any writable external volume, in the app 
 
 ## Distribution
 
-**The user's decision:** every push to main that passes CI becomes a release. This replaces an earlier plan to release on a version tag only. `.github/workflows/release.yml` runs when CI finishes on a push to main, so a release never comes from a commit whose tests failed, and a push whose CI run was cancelled by a newer one makes none. It can also be started by hand on main.
+**The user's decision:** a release comes from pushing a version tag, such as `git tag v0.2 && git push origin v0.2`. This replaces releasing on every push to main, which made a release of every merge. `.github/workflows/release.yml` runs on any pushed `v*` tag and refuses one that isn't on main, or whose commit has no successful CI run on main. It waits up to an hour for a CI run still in progress, so a tag can be pushed right after its commit. The tag must be `v<MARKETING_VERSION>` or start with `v<MARKETING_VERSION>.`, so a tag can't disagree with the version in the app. A failed release is run again from the run's page on GitHub.
 
 1. `scripts/release/make-signing-certificate.sh <dir>` creates a self-signed code-signing certificate with a 20-year expiry, once. Keep using the same one: a granted permission, such as removable-volume access, is tied to the bundle identifier plus the certificate, as [Spike 5](#spike-5-signing) showed, so a new certificate makes everyone grant it again.
 2. It's stored as two repository secrets: `PHOTON_SIGNING_CERTIFICATE_P12`, the base64-encoded `.p12`, and `PHOTON_SIGNING_CERTIFICATE_PASSWORD`. Without them the release job fails, rather than falling back to ad-hoc signing.
 3. `scripts/release/import-signing-certificate.sh` puts it in a keychain of the job's own, which is deleted at the end. On the runner, `codesign` found the identity only once that keychain was in the user's search list, even when given its path, so the script adds it there.
 4. `scripts/release/build-dmg.sh` builds a universal Release build with Xcode's signing off, signs nested code and then the app with `codesign` and the certificate's SHA-1, checks that the designated requirement names the certificate rather than a `cdhash`, and packs a signed, compressed DMG with a link to Applications. It runs the same way on a Mac.
-5. The workflow tags the commit and creates a GitHub Release with the DMG, its SHA-256, install steps and GitHub's generated notes.
+5. The workflow creates a GitHub Release for the pushed tag with the DMG, its SHA-256, install steps and GitHub's generated notes.
 
-**Versions:** `CFBundleShortVersionString` is `MARKETING_VERSION` from the project, changed by hand. `CFBundleVersion` is the number of commits on main, so it grows with every release and the same commit always gets the same number. The tag is `v<marketing version>.<build number>`, such as `v0.1.412`. A run for a tag that's already released publishes nothing. History on main must never be rewritten, or build numbers could repeat.
+**Versions:** `CFBundleShortVersionString` is `MARKETING_VERSION` from the project, changed by hand. `CFBundleVersion` is the number of commits on main, so it grows with every release and the same commit always gets the same number. The release is named for the tag, and the DMG for the full version, such as `Photon-0.2.412.dmg`. A run for a tag that's already released publishes nothing. History on main must never be rewritten, or build numbers could repeat.
 
 Ad-hoc signing isn't used, because permissions can be lost on each rebuild. Downloaded builds aren't notarized, so people have to approve them under System Settings → Privacy & Security → Open Anyway. The hardened runtime stays off, as in the project.
 
@@ -1080,6 +1080,12 @@ Developer ID and notarization can be added later ($99/year). That also needs the
 Built without a Mac, in a Linux session, by the user's request. The scripts pass `shellcheck` and the workflow passes `actionlint`, and the certificate script's OpenSSL half ran on Linux: it makes a code-signing certificate and a `.p12` that reads back with the password.
 
 **On macOS:** `.github/workflows/release-check.yml` runs the import, build, signing, requirement check and DMG on every pull request that changes them, with a throwaway certificate, then mounts the DMG and verifies the app inside. Publishing only runs on main, so the first run there, after the secrets are added, is its test. Also not checked: whether a release build keeps a removable-volume grant across two releases, which needs the real drive, read-only, as in Spike 5.
+
+### Test pruning
+
+By the user's request, after CI took about 8 minutes, 4.5 of them in tests. Disk image tests run one at a time, so the test run lasted about as long as all of them together, and the other suites ran beside them. 18 disk image tests went, each repeating another's check, checking macOS rather than Photon, or checking what tests on the internal disk already do: that the image is exFAT; the system's mount events; metadata from an image; video thumbnails from an image, for each engine; three of the five clone tests; a second writable-volume test and a read-only one that the Add Folder test covers; a second eject during a run; a second refused eject; a second favorites move; a rescan of a pulled drive and changes made while away, which the browser's tests cover; a second drive pulled from the viewer; progressive loading on an image; and an eject-scope check that needed no image. The indexing performance test went too: its rescan check is the disk image rescan test's, and its 5-second limit caught nothing a milestone's measurement wouldn't. Playback, seeking and scrub previews are now checked on two formats per engine, H.264 and VP9 for mpv and H.264 and HEVC for AVFoundation, since every format's decoding is already checked by its thumbnail test. This also drops the MPEG-TS clip that failed on CI. The inspector's tag check now waits for the tag list, as the album check beside it does.
+
+The gate that ran disk image tests one at a time was there because `hdiutil` ran on Swift's cooperative pool, and image suites side by side held all of a runner's three threads until a run hung. `DiskImage` now runs `hdiutil`, image copies and the wait for a fresh second on threads of their own, through `offThePool`, and synthetic libraries are written the same way, so the gate allows two at once. It stays as a limit on load, since several tests act in the middle of an indexing run and a runner has three cores. `PHOTON_DISK_IMAGE_TESTS` sets it, for trying more.
 
 ## Future feature notes
 

@@ -1,18 +1,17 @@
 name: Release
 
-# Every push to main that passes CI becomes a signed DMG on GitHub Releases. Running from CI's
-# completion, rather than on push, means a release is never built from a commit whose tests fail,
-# and a push that CI cancelled for a newer one makes no release.
+# Pushing a version tag on main makes a signed DMG on GitHub Releases. The tag is v<MARKETING_VERSION>,
+# such as v0.2, or v<MARKETING_VERSION>.<anything>, such as v0.2.1, and its commit must have passed
+# CI on main, so a release never comes from a branch or from a commit whose tests failed.
+#
+#   git tag v0.2 && git push origin v0.2
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-  # Builds main's current commit again, for a run that failed for reasons outside the code.
-  workflow_dispatch:
+  push:
+    tags: ['v*']
 
 permissions:
   contents: write
+  actions: read
 
 # Releases are made one at a time, in order, and never cancelled halfway.
 concurrency:
@@ -21,12 +20,6 @@ concurrency:
 
 jobs:
   release:
-    if: >-
-      (github.event_name == 'workflow_run'
-        && github.event.workflow_run.conclusion == 'success'
-        && github.event.workflow_run.event == 'push'
-        && github.event.workflow_run.head_branch == 'main')
-      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: macos-26
     timeout-minutes: 90
     defaults:
@@ -34,13 +27,42 @@ jobs:
         # Adds pipefail, which the default shell leaves out.
         shell: bash
     env:
-      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+      COMMIT: ${{ github.sha }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.COMMIT }}
           # The build number is the count of commits on main, which needs the whole history.
           fetch-depth: 0
+
+      - name: Check the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+            echo "::error::$TAG isn't on main. Tag a commit that's been merged."
+            exit 1
+          fi
+          # A tag pushed right after its commit waits for that commit's CI, for up to an hour.
+          RUNS="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$COMMIT&event=push&per_page=100"
+          for _ in $(seq 120); do
+            PASSED="$(gh api "$RUNS&status=success" --jq .total_count)"
+            PENDING="$(gh api "$RUNS" --jq '[.workflow_runs[] | select(.status != "completed")] | length')"
+            [ "$PASSED" -gt 0 ] || [ "$PENDING" -eq 0 ] && break
+            echo "Waiting for CI on ${COMMIT:0:7}."
+            sleep 30
+          done
+          if [ "$PASSED" -eq 0 ]; then
+            echo "::error::CI hasn't passed on ${COMMIT:0:7}. Fix it on main, then tag a commit that passes."
+            exit 1
+          fi
+          MARKETING_VERSION="$(xcodebuild -project Photon.xcodeproj -scheme Photon -configuration Release \
+            -showBuildSettings 2>/dev/null | awk -F' = ' '/^ *MARKETING_VERSION = / { print $2; exit }')"
+          if [ "$TAG" != "v$MARKETING_VERSION" ] && [[ "$TAG" != "v$MARKETING_VERSION."* ]]; then
+            echo "::error::$TAG doesn't match the project's MARKETING_VERSION, $MARKETING_VERSION. Tag v$MARKETING_VERSION, or change the version first."
+            exit 1
+          fi
 
       - name: Show toolchain
         run: |
@@ -84,7 +106,6 @@ jobs:
           DMG: ${{ steps.dmg.outputs.dmg }}
           IDENTITY: ${{ steps.signing.outputs.identity }}
         run: |
-          TAG="v$VERSION"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::notice::$TAG is already released, so nothing was published."
             exit 0
@@ -101,6 +122,6 @@ jobs:
               -f tag_name="$TAG" -f target_commitish="$COMMIT" --jq .body
           } > "$NOTES"
           gh release create "$TAG" "$DMG" "$DMG.sha256" \
-            --target "$COMMIT" \
+            --verify-tag \
             --title "Photon $VERSION" \
             --notes-file "$NOTES"

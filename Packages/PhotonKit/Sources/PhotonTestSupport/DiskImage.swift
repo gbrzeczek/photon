@@ -16,15 +16,37 @@ public enum DiskImageError: Error, CustomStringConvertible {
 /// Detaching looks this image up by its own path in `hdiutil info`, and acts on the device listed there.
 /// It never uses a mount point or disk number that it hasn't just confirmed belongs to this image, so it
 /// can't reach anything it didn't create.
-public final class DiskImage: @unchecked Sendable {
+///
+/// Everything that runs `hdiutil` or copies the image is async, and runs off Swift's cooperative pool, so
+/// image tests can run side by side without starving the rest. See `offThePool`. Only `ensureDetached`
+/// blocks, because it's for `defer`, which can't wait: it runs `hdiutil` only for an image this object
+/// attached and hasn't detached since.
+public final class DiskImage: Sendable {
     public let url: URL
-    public private(set) var mountPoint: String?
+    private let state = Mutex(State())
+
+    private struct State {
+        var mountPoint: String?
+        /// Attached by this object and not detached by it since. An eject elsewhere leaves this set, which
+        /// only costs `ensureDetached` one `hdiutil info`.
+        var mayBeAttached = false
+    }
+
+    public var mountPoint: String? { state.withLock { $0.mountPoint } }
 
     private init(url: URL) { self.url = url }
 
     /// Creates an empty image. `filesystem` is what `hdiutil` calls it, such as `ExFAT` or `APFS`.
     public static func create(
         in directory: URL, name: String = "image", filesystem: String = "ExFAT", label: String, megabytes: Int = 128
+    ) async throws -> DiskImage {
+        try await offThePool {
+            try DiskImage.createBlocking(in: directory, name: name, filesystem: filesystem, label: label, megabytes: megabytes)
+        }
+    }
+
+    private static func createBlocking(
+        in directory: URL, name: String, filesystem: String, label: String, megabytes: Int
     ) throws -> DiskImage {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appending(path: name + ".dmg", directoryHint: .notDirectory)
@@ -52,14 +74,23 @@ public final class DiskImage: @unchecked Sendable {
     }
 
     /// A byte-for-byte copy, which has the same UUID and file IDs as the original.
-    public func clone(to url: URL) throws -> DiskImage {
-        try FileManager.default.copyItem(at: self.url, to: url)
-        return DiskImage(url: url)
+    public func clone(to url: URL) async throws -> DiskImage {
+        let source = self.url
+        return try await offThePool {
+            try FileManager.default.copyItem(at: source, to: url)
+            return DiskImage(url: url)
+        }
     }
 
     /// Attaches the image, and returns the mount point.
     @discardableResult
-    public func attach(readOnly: Bool = false, mountPoint customMountPoint: URL? = nil) throws -> String {
+    public func attach(readOnly: Bool = false, mountPoint customMountPoint: URL? = nil) async throws -> String {
+        try await offThePool { try self.attachBlocking(readOnly: readOnly, mountPoint: customMountPoint) }
+    }
+
+    private func attachBlocking(readOnly: Bool, mountPoint customMountPoint: URL?) throws -> String {
+        // Set first, so an attach whose output can't be read is still cleaned up.
+        state.withLock { $0.mayBeAttached = true }
         var arguments = ["attach", "-nobrowse", "-plist"]
         if readOnly { arguments.append("-readonly") }
         if let customMountPoint {
@@ -72,27 +103,36 @@ public final class DiskImage: @unchecked Sendable {
             let entities = plist["system-entities"] as? [[String: Any]],
             let path = entities.compactMap({ $0["mount-point"] as? String }).first
         else { throw DiskImageError.commandFailed("hdiutil attach gave no mount point") }
-        mountPoint = path
+        state.withLock { $0.mountPoint = path }
         return path
     }
 
     /// Detaches the image. With `force`, this stands in for pulling a cable.
-    public func detach(force: Bool = false) throws {
-        guard let device = try attachedDevice() else {
-            mountPoint = nil
-            return
-        }
-        try Self.run("/usr/bin/hdiutil", ["detach", device] + (force ? ["-force"] : []) + ["-quiet"])
-        mountPoint = nil
+    public func detach(force: Bool = false) async throws {
+        try await offThePool { try self.detachBlocking(force: force) }
     }
 
-    /// Detaches without a throw, for cleanup.
+    private func detachBlocking(force: Bool) throws {
+        if let device = try attachedDevice() {
+            try Self.run("/usr/bin/hdiutil", ["detach", device] + (force ? ["-force"] : []) + ["-quiet"])
+        }
+        state.withLock {
+            $0.mountPoint = nil
+            $0.mayBeAttached = false
+        }
+    }
+
+    /// Detaches without a throw, for cleanup in `defer`. It blocks, but only for an image this object
+    /// attached and hasn't detached since.
     public func ensureDetached() {
-        if (try? detach()) == nil { try? detach(force: true) }
+        guard state.withLock({ $0.mayBeAttached }) else { return }
+        if (try? detachBlocking(force: false)) == nil { try? detachBlocking(force: true) }
     }
 
     /// Whether `hdiutil` lists this image as attached.
-    public var isAttached: Bool { ((try? attachedDevice()) ?? nil) != nil }
+    public var isAttached: Bool {
+        get async { ((try? await offThePool { try self.attachedDevice() }) ?? nil) != nil }
+    }
 
     /// The device `hdiutil info` lists for this exact image path, or nil if it isn't attached.
     private func attachedDevice() throws -> String? {

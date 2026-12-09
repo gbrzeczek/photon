@@ -416,15 +416,15 @@ struct ViewerFilesTests {
     private func make(count: Int = 12, videos: Int = 0) async throws -> Setup {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appending(path: "photon-viewer-\(UUID().uuidString)")
-        let image = try DiskImage.create(in: directory, label: "PHOTONVIEW", megabytes: 128)
+        let image = try await DiskImage.create(in: directory, label: "PHOTONVIEW", megabytes: 128)
         var options = SyntheticLibrary.Options()
         options.fileCount = count
         options.duplicateInterval = 0
         options.videoInterval = videos
-        let first = try image.attach()
-        try SyntheticLibrary(options: options).generate(at: URL(fileURLWithPath: first).appending(path: "media"))
-        try image.detach()
-        let mount = try image.attach(readOnly: true)
+        let first = try await image.attach()
+        try await SyntheticLibrary(options: options).generateOffThePool(at: URL(fileURLWithPath: first).appending(path: "media"))
+        try await image.detach()
+        let mount = try await image.attach(readOnly: true)
 
         let url = directory.appending(path: "library/Library.sqlite")
         let handle = try await Task.detached { try BrowserLibrary.open(url: url) }.value
@@ -445,21 +445,6 @@ struct ViewerFilesTests {
         #expect(try await until { !library.isIndexing && model.itemCount == count })
         return Setup(
             directory: directory, image: image, library: library, model: model, view: view, window: window, mount: mount)
-    }
-
-    @Test("A photo goes on from nothing to its preview, and to full resolution when zoomed")
-    func progressive() async throws {
-        let setup = try await make()
-        defer { setup.tearDown() }
-        setup.model.select(row: 2)
-        setup.model.openViewer()
-        #expect(try await until { setup.view.viewer.isShowingPreviewOrBetterForTesting })
-        setup.model.stepZoom(larger: true)
-        setup.model.stepZoom(larger: true)
-        setup.model.stepZoom(larger: true)
-        setup.model.stepZoom(larger: true)
-        #expect(try await until { setup.view.viewer.isShowingFullResolutionForTesting })
-        setup.model.closeViewer(animated: false)
     }
 
     @Test("Command-C copies the current photo's file, on a real volume")
@@ -483,23 +468,5 @@ struct ViewerFilesTests {
         setup.model.prepareDrag()
         #expect(try await until { setup.model.fileDrag.url(forRow: 5) != nil })
         #expect(setup.model.fileDrag.url(forRow: 5) != setup.model.fileDrag.url(forRow: 6))
-    }
-
-    @Test("Pulling the drive while viewing leaves what's on screen, and moving on fails quietly")
-    func removal() async throws {
-        let setup = try await make()
-        defer { setup.tearDown() }
-        setup.model.select(row: 0)
-        setup.model.openViewer()
-        #expect(try await until { setup.view.viewer.isShowingPreviewOrBetterForTesting })
-        setup.library.indexer.volumeWillUnmount(mountPoint: setup.mount)
-        try setup.image.detach()
-        setup.library.indexer.volumeDidUnmount(mountPoint: setup.mount)
-        setup.model.stepViewer(by: 1, isRepeat: false)
-        setup.model.stepViewer(by: 1, isRepeat: false)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(setup.model.isViewerOpen)
-        #expect(setup.model.selection.currentRow == 2)
-        setup.model.closeViewer(animated: false)
     }
 }

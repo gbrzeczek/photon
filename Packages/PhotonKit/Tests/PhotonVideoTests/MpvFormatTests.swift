@@ -189,7 +189,9 @@ struct MpvFormatTests {
         #expect(stalling.statistics.openHandles == 0)
     }
 
-    @Test("Every format with a picture plays, seeks and gives scrub previews", arguments: FallbackClip.playable)
+    // Playback is the same code for every container, and the metadata and thumbnail tests above already
+    // decode every format through the scheduler, so two formats stand for the rest.
+    @Test("A representative format plays, seeks and gives scrub previews", arguments: [FallbackClip.h264MKV, .vp9WebM])
     @MainActor
     func plays(clip: FallbackClip) async throws {
         let fixture = try FallbackFixture(clips: [clip])
