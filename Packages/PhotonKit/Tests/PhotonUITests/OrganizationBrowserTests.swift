@@ -171,7 +171,7 @@ struct OrganizationBrowserTests {
             #expect(details.locations.first?.path.directory == "Root/Sub")
             // The tag list refreshes after the tag's own write, which can land after the result on a slow
             // machine, as in `sessions` below.
-            for _ in 0..<250 where browser.library.tags.map(\.name) != ["Kept"] {
+            for _ in 0..<500 where browser.library.tags.map(\.name) != ["Kept"] {
                 try await Task.sleep(for: .milliseconds(20))
             }
             #expect(browser.library.tags.map(\.name) == ["Kept"])
