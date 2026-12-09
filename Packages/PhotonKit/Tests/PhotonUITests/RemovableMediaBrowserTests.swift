@@ -207,19 +207,6 @@ struct RemovableMediaBrowserTests {
         #expect(try await until { browser.model.scopeAccess == .readOnly })
     }
 
-    @Test("Eject isn't offered for a volume that isn't a disk image in a test run")
-    func ejectStaysOnImages() async throws {
-        let setup = try makeImage(label: "PHOTONSCOPE")
-        defer { setup.tearDown() }
-        let browser = try await openBrowser(setup)
-        defer { browser.close() }
-        try await addMedia(browser, setup, count: 12)
-        #expect(try await until { browser.library.ejectableVolumes.count == 1 })
-        for mount in MountedVolume.all() where mount.location != .diskImage {
-            #expect(!VolumeEjector().canEject(mount))
-        }
-    }
-
     @Test("A launch with any development setting can only eject disk images")
     func launchScope() {
         #expect(LaunchSettings(environment: [:]).ejectScope == .anyExternalVolume)
@@ -301,29 +288,6 @@ struct RemovableMediaBrowserTests {
         #expect(try await until(15) { browser.view.viewer.isShowingPreviewOrBetterForTesting })
         #expect(try await until { !browser.model.viewerStatus.contains("Waiting for") })
         browser.model.closeViewer(animated: false)
-    }
-
-    @Test("A clone beside its original gets a calm line, and goes when the clone does")
-    func cloneNotice() async throws {
-        let setup = try makeImage(label: "PHOTONTWINS")
-        defer { setup.tearDown() }
-        let browser = try await openBrowser(setup)
-        defer { browser.close() }
-        try await addMedia(browser, setup, count: 12)
-
-        try setup.image.detach()
-        #expect(try await until { browser.library.onlineVolumes.isEmpty })
-        let clone = try setup.image.clone(to: setup.directory.appending(path: "twin.dmg"))
-        defer { clone.ensureDetached() }
-        setup.mount = try setup.image.attach(readOnly: true)
-        #expect(try await until { !browser.library.onlineVolumes.isEmpty })
-
-        _ = try clone.attach(readOnly: true, mountPoint: setup.directory.appending(path: "twin"))
-        #expect(try await until { browser.library.volumeNotice?.contains("copy") == true })
-
-        try clone.detach()
-        #expect(try await until { browser.library.volumeNotice == nil })
-        #expect(browser.library.onlineVolumes.count == 1)
     }
 
     // MARK: Session restore

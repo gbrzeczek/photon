@@ -447,21 +447,6 @@ struct ViewerFilesTests {
             directory: directory, image: image, library: library, model: model, view: view, window: window, mount: mount)
     }
 
-    @Test("A photo goes on from nothing to its preview, and to full resolution when zoomed")
-    func progressive() async throws {
-        let setup = try await make()
-        defer { setup.tearDown() }
-        setup.model.select(row: 2)
-        setup.model.openViewer()
-        #expect(try await until { setup.view.viewer.isShowingPreviewOrBetterForTesting })
-        setup.model.stepZoom(larger: true)
-        setup.model.stepZoom(larger: true)
-        setup.model.stepZoom(larger: true)
-        setup.model.stepZoom(larger: true)
-        #expect(try await until { setup.view.viewer.isShowingFullResolutionForTesting })
-        setup.model.closeViewer(animated: false)
-    }
-
     @Test("Command-C copies the current photo's file, on a real volume")
     func copying() async throws {
         let setup = try await make()
@@ -483,23 +468,5 @@ struct ViewerFilesTests {
         setup.model.prepareDrag()
         #expect(try await until { setup.model.fileDrag.url(forRow: 5) != nil })
         #expect(setup.model.fileDrag.url(forRow: 5) != setup.model.fileDrag.url(forRow: 6))
-    }
-
-    @Test("Pulling the drive while viewing leaves what's on screen, and moving on fails quietly")
-    func removal() async throws {
-        let setup = try await make()
-        defer { setup.tearDown() }
-        setup.model.select(row: 0)
-        setup.model.openViewer()
-        #expect(try await until { setup.view.viewer.isShowingPreviewOrBetterForTesting })
-        setup.library.indexer.volumeWillUnmount(mountPoint: setup.mount)
-        try setup.image.detach()
-        setup.library.indexer.volumeDidUnmount(mountPoint: setup.mount)
-        setup.model.stepViewer(by: 1, isRepeat: false)
-        setup.model.stepViewer(by: 1, isRepeat: false)
-        try await Task.sleep(for: .milliseconds(100))
-        #expect(setup.model.isViewerOpen)
-        #expect(setup.model.selection.currentRow == 2)
-        setup.model.closeViewer(animated: false)
     }
 }

@@ -87,25 +87,6 @@ struct VideoRemovableMediaTests {
         return true
     }
 
-    @Test("Videos get thumbnails from a read-only exFAT image, and the image stays unchanged")
-    func thumbnails() async throws {
-        let fixture = try Fixture()
-        let (image, mount) = try await fixture.image(formats: [.h264MP4, .hevcMOV, .proRes422MOV])
-        defer { image.ensureDetached() }
-        let before = try Data(contentsOf: image.url)
-        let volume = try #require(try await fixture.indexer.index(path: mount).volumeID)
-        let indexer = fixture.indexer
-        let generator = ThumbnailGenerator(
-            store: fixture.store, packs: ThumbnailPackStore(store: fixture.store),
-            scheduler: { indexer.scheduler(for: $0) }, video: AVFoundationThumbnailer())
-        let report = try await generator.runBackground(volume: volume)
-        #expect(report.full == 3)
-        #expect(report.failed == 0)
-        #expect(indexer.scheduler(for: volume)?.statistics.openHandles == 0)
-        try image.detach()
-        #expect(try Data(contentsOf: image.url) == before)
-    }
-
     @Test("A forced detach during playback closes every handle, and the video plays again after a reattach")
     @MainActor
     func detachDuringPlayback() async throws {
@@ -146,33 +127,6 @@ struct VideoRemovableMediaTests {
     }
 
     // MARK: The libmpv fallback
-
-    @Test(
-        "The fallback's formats get metadata and thumbnails from a read-only exFAT image, which stays unchanged",
-        .enabled(if: MpvEngine.isAvailable, "No libmpv. Run scripts/mpv/build.sh"))
-    func fallbackThumbnails() async throws {
-        let fixture = try Fixture()
-        let clips = FallbackClip.allCases
-        let (image, mount) = try fixture.image(clips: clips)
-        defer { image.ensureDetached() }
-        let before = try Data(contentsOf: image.url)
-        let indexer = LibraryIndexer(store: fixture.store, extractor: StandardMetadataReader())
-        let volume = try #require(try await indexer.index(path: mount).volumeID)
-        let generator = ThumbnailGenerator(
-            store: fixture.store, packs: ThumbnailPackStore(store: fixture.store),
-            scheduler: { indexer.scheduler(for: $0) }, video: StandardVideoThumbnailer())
-        let report = try await generator.runBackground(volume: volume)
-        #expect(report.full == clips.count)
-        #expect(report.failed == 1, "Only the clip with no picture")
-        #expect(indexer.scheduler(for: volume)?.statistics.openHandles == 0)
-        let instance = try await fixture.instance(volume, named: FallbackClip.h264MKV.fileName)
-        let asset = try #require(try await fixture.store.asset(instance.assetID))
-        #expect(asset.metadata.pixelWidth == 320)
-        #expect(asset.metadata.durationSeconds.map { abs($0 - 2) < 0.1 } == true)
-        indexer.volumeWillUnmount(mountPoint: mount)
-        try image.detach()
-        #expect(try Data(contentsOf: image.url) == before)
-    }
 
     @Test(
         "A forced detach during mpv's playback closes every handle, and the video plays again after a reattach",

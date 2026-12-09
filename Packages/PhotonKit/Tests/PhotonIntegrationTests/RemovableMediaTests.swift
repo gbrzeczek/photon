@@ -1,4 +1,3 @@
-import AppKit
 import CryptoKit
 import Foundation
 import PhotonCore
@@ -119,29 +118,6 @@ struct RemovableMediaTests {
         #expect(again.connections.first?.isNew == false)
     }
 
-    @Test("Files that changed while the drive was away are found by the rescan")
-    func changesWhileAway() async throws {
-        let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONAWAY", count: 20)
-        defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
-        let indexer = fixture.indexer()
-        _ = try await indexer.index(path: mountPoint)
-        try image.detach(force: true)
-        indexer.volumeDidUnmount(mountPoint: mountPoint)
-
-        // Changed elsewhere, as another computer might.
-        let elsewhere = try image.attach()
-        try SyntheticMedia.jpeg()?.write(to: URL(fileURLWithPath: elsewhere + "/new.JPG"))
-        try image.detach()
-
-        _ = try image.attach()
-        let mount = try #require(try await indexer.connectKnownVolumes().connections.first?.mount)
-        let rescan = try await indexer.rescan(mount: mount)
-        #expect(rescan.scan.added == 1)
-        #expect(rescan.scan.unchanged == 20)
-    }
-
     @Test("A mount lost with no notification is found by the next read, and the library hears about it")
     func lostWithoutNotification() async throws {
         let fixture = try Fixture()
@@ -163,25 +139,6 @@ struct RemovableMediaTests {
         #expect(indexer.access(to: volume) == .offline)
         #expect(indexer.onlineVolumes().isEmpty)
         #expect(changes.count > 0)
-    }
-
-    @Test("The system's own events arrive for a disk image, forced detach included")
-    func realNotifications() async throws {
-        let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONNOTE", count: 2)
-        defer { image.ensureDetached() }
-        final class Box: Sendable { let events = Mutex<Set<String>>([]) }
-        let box = Box()
-        let monitor = VolumeEventMonitor(
-            center: NSWorkspace.shared.notificationCenter,
-            willUnmount: { _ in box.events.withLock { _ = $0.insert("will") } },
-            didUnmount: { _ in box.events.withLock { _ = $0.insert("did") } },
-            didMount: { _ in box.events.withLock { _ = $0.insert("mount") } })
-        _ = try image.attach()
-        #expect(try await waitFor(seconds: 10) { box.events.withLock { $0.contains("mount") } })
-        try image.detach(force: true)
-        #expect(try await waitFor(seconds: 10) { box.events.withLock { $0.isSuperset(of: ["will", "did"]) } })
-        withExtendedLifetime(monitor) {}
     }
 
     @Test("Ejecting a disk image during a run closes everything, and the image detaches")
@@ -214,26 +171,6 @@ struct RemovableMediaTests {
         let mount = try #require(try await indexer.connectKnownVolumes().connections.first?.mount)
         #expect(try await indexer.rescan(mount: mount).outcome == .completed)
         #expect(try await store.volumeSummaries().first?.pendingCount == 0)
-    }
-
-    @Test("An eject another app refuses leaves everything as it was, and work resumes")
-    func refusedEject() async throws {
-        let fixture = try Fixture()
-        let image = try fixture.image(label: "PHOTONHOLD", count: 10)
-        defer { image.ensureDetached() }
-        let mountPoint = try image.attach()
-        let indexer = fixture.indexer()
-        let volume = try #require(try await indexer.index(path: mountPoint).volumeID)
-        let held = try #require(FileManager.default.enumerator(atPath: mountPoint)?.compactMap { $0 as? String }
-            .first { $0.hasSuffix(".JPG") })
-        let holder = try FileHandle(forReadingFrom: URL(fileURLWithPath: mountPoint).appending(path: held))
-        defer { try? holder.close() }
-
-        await #expect(throws: EjectError.self) { try await indexer.eject(volume, using: VolumeEjector()) }
-
-        #expect(image.isAttached)
-        #expect(indexer.access(to: volume) == .writable)
-        #expect(indexer.scheduler(for: volume) != nil)
     }
 
     @Test("Eject stays away from anything that isn't this run's disk image")

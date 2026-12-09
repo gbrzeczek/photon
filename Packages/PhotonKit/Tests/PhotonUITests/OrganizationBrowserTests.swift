@@ -169,6 +169,11 @@ struct OrganizationBrowserTests {
             let details = try #require(try await browser.library.store.details(of: third))
             #expect(details.tags.map(\.name) == ["Kept"])
             #expect(details.locations.first?.path.directory == "Root/Sub")
+            // The tag list refreshes after the tag's own write, which can land after the result on a slow
+            // machine, as in `sessions` below.
+            for _ in 0..<250 where browser.library.tags.map(\.name) != ["Kept"] {
+                try await Task.sleep(for: .milliseconds(20))
+            }
             #expect(browser.library.tags.map(\.name) == ["Kept"])
             browser.model.toggleInspector()
             #expect(!browser.model.isInspectorShown)
