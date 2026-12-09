@@ -334,7 +334,6 @@ scripts/mpv/         libmpv build, embed phase, test clips
 scripts/release/     Signing and DMG
 scripts/screenshots/ README screenshots
 Vendor/mpv/          libmpv build output, ignored by git
-Spikes/              Milestone 0 measurement code, not part of the app
 ```
 
 ## Performance budgets
@@ -366,7 +365,7 @@ In-app timers can miss hitches that Instruments sees, so use `xcrun xctrace reco
 
 | # | Milestone | Done when | State |
 |---|---|---|---|
-| 0 | Spikes | Grid approach and video engine chosen on measured results | Done |
+| 0 | Spikes, since removed from the repository | Grid approach and video engine chosen on measured results | Done |
 | 1 | Foundation: packages, CI, schema, scanner, metadata | A real drive indexes in the background, and rescans touch only changed files | Done |
 | 2 | Grid: thumbnails, fluid tile size, list, sorting, selection, keyboard | Budgets met on 100k, and keyboard navigation works in grid and list | Done |
 | 3 | Viewer: progressive loading, zoom, HDR, transitions, copy and drag | Place kept, copy works everywhere, keyboard navigation | Done |
