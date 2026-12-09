@@ -104,15 +104,38 @@ extension BrowserModel: ViewerHost {
     /// The name comes from the library, so it needs no disk and works offline.
     func viewerDidSettle(row: Int) {
         guard row < result.count else { return }
-        inspect(AssetID(rawValue: result.assetIDs[row]), immediately: true)
+        let asset = AssetID(rawValue: result.assetIDs[row])
+        inspect(asset, immediately: true)
         let instance = result.instanceIDs[row]
         let store = library.store
+        let scenes = settings.stacksSimilarPhotos
         captionTask?.cancel()
         captionTask = Task {
             let found = try? await store.browseRows(instances: [instance]).first
             guard !Task.isCancelled, isViewerOpen, let found else { return }
             let caption = ViewerCaption(found)
             if caption != viewerCaption { viewerCaption = caption }
+            let strip = try? await store.stackStrip(of: asset, scenes: scenes)
+            guard !Task.isCancelled, isViewerOpen else { return }
+            viewer?.showStack(strip, for: asset)
+        }
+    }
+
+    /// A photo in the viewer's stack strip was clicked. A member already showing is a step away, since
+    /// an open stack's members sort near each other. Otherwise the stack opens, and the viewer lands on it.
+    func viewerSelectStackMember(_ member: AssetID) {
+        guard isViewerOpen, let row = selection.currentRow, row < result.count else { return }
+        let nearby = max(row - 512, 0)..<min(row + 513, result.count)
+        if let found = nearby.first(where: { result.assetIDs[$0] == member.rawValue }) {
+            stepViewer(to: found)
+            return
+        }
+        let store = library.store
+        let scenes = settings.stacksSimilarPhotos
+        Task {
+            guard let strip = try? await store.stackStrip(of: member, scenes: scenes), isViewerOpen else { return }
+            openStacks.insert(strip.cover)
+            reload(keepPosition: true, restoring: RestoredPlace(anchor: nil, anchorPosition: nil, current: member))
         }
     }
 

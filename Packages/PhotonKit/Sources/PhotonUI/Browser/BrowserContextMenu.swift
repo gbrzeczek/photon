@@ -85,8 +85,21 @@ enum BrowserContextMenu {
             }
         }
 
+        if model.canOpenStack || model.canCloseStack {
+            menu.addItem(.separator())
+            let stack = model.canOpenStack
+                ? item("Open Stack", #selector(MenuTarget.openStack))
+                : item("Close Stack", #selector(MenuTarget.closeStack))
+            stack.keyEquivalent = String(UnicodeScalar(model.canOpenStack ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey)!)
+            stack.keyEquivalentModifierMask = .command
+            menu.addItem(stack)
+        }
+
         menu.addItem(.separator())
-        menu.addItem(item("More Info", #selector(MenuTarget.moreInfo), enabled: hasItems))
+        // Checked while the inspector shows, and choosing it again hides it.
+        let info = item("More Info", #selector(MenuTarget.moreInfo), enabled: hasItems || model.isInspectorShown)
+        info.state = model.isInspectorShown ? .on : .off
+        menu.addItem(info)
         return menu
     }
 
@@ -102,6 +115,8 @@ enum BrowserContextMenu {
         @MainActor @objc func copyFiles() { model.copy() }
         @MainActor @objc func showInFinder() { model.showInFinder(rows: rows) }
         @MainActor @objc func toggleFavorite() { model.toggleFavorite() }
+        @MainActor @objc func openStack() { model.openStack() }
+        @MainActor @objc func closeStack() { model.closeStack() }
         @MainActor @objc func rotateRight() { model.rotate(clockwise: true) }
         @MainActor @objc func rotateLeft() { model.rotate(clockwise: false) }
         @MainActor @objc func addToAlbum(_ sender: NSMenuItem) { model.addToAlbum(AlbumID(rawValue: Int64(sender.tag))) }
@@ -120,9 +135,7 @@ enum BrowserContextMenu {
             }
         }
 
-        @MainActor @objc func moreInfo() {
-            if !model.isInspectorShown { model.toggleInspector() }
-        }
+        @MainActor @objc func moreInfo() { model.toggleInspector() }
     }
 }
 

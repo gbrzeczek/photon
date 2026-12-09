@@ -30,6 +30,11 @@ public final class AppSettings {
     public var reopensViewer: Bool {
         didSet { defaults?.set(reopensViewer, forKey: Key.reopensViewer) }
     }
+    /// Similar photos and near-duplicates collapse into stacks. Off, nothing is analyzed, and stacks
+    /// already found stay in the library but show every photo.
+    public var stacksSimilarPhotos: Bool {
+        didSet { defaults?.set(stacksSimilarPhotos, forKey: Key.similarPhotos) }
+    }
     /// The most the thumbnail cache keeps, in gigabytes. Small thumbnails are kept whatever this says.
     public var thumbnailCacheLimit: Int {
         didSet { defaults?.set(thumbnailCacheLimit, forKey: Key.cacheLimit) }
@@ -48,6 +53,7 @@ public final class AppSettings {
         static let viewMode = "NewSourceViewMode"
         static let reopensViewer = "ReopensViewer"
         static let cacheLimit = "ThumbnailCacheLimitGB"
+        static let similarPhotos = "StacksSimilarPhotos"
     }
 
     /// - Parameter defaults: Nil keeps everything in memory, as tests do.
@@ -57,6 +63,7 @@ public final class AppSettings {
         keepsAspectRatio = defaults?.object(forKey: Key.aspectRatio) as? Bool ?? false
         newSourceViewMode = (defaults?.object(forKey: Key.viewMode) as? Int).flatMap(BrowserViewMode.init) ?? .tiles
         reopensViewer = defaults?.object(forKey: Key.reopensViewer) as? Bool ?? true
+        stacksSimilarPhotos = defaults?.object(forKey: Key.similarPhotos) as? Bool ?? true
         let limit = defaults?.object(forKey: Key.cacheLimit) as? Int ?? Self.defaultCacheLimit
         thumbnailCacheLimit = Self.cacheLimitChoices.contains(limit) ? limit : Self.defaultCacheLimit
     }

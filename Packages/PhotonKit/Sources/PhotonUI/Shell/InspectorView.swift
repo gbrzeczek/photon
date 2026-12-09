@@ -45,6 +45,15 @@ struct InspectorView: View {
         }
     }
 
+    static func title(_ kind: StackKind) -> String {
+        switch kind {
+        case .livePhoto: "Live Photo"
+        case .rawAndJPEG: "RAW+JPEG"
+        case .similarScene: "Similar Photos"
+        case .nearDuplicate: "Near-Duplicates"
+        }
+    }
+
     @ViewBuilder
     private func content(_ details: AssetDetails) -> some View {
         let asset = details.asset
@@ -112,9 +121,9 @@ struct InspectorView: View {
             }
         }
 
-        if let kind = details.stackKind {
-            Section(kind == .livePhoto ? "Live Photo" : "RAW+JPEG") {
-                ForEach(details.stackMembers, id: \.asset) { member in
+        ForEach(details.stacks, id: \.kind) { stack in
+            Section(Self.title(stack.kind)) {
+                ForEach(stack.members, id: \.asset) { member in
                     LabeledContent(member.name, value: member.isCover ? "Cover" : "")
                 }
             }

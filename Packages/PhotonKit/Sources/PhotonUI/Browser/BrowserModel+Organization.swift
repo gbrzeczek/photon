@@ -44,6 +44,47 @@ extension BrowserModel {
         reload(keepPosition: true)
     }
 
+    /// Settings' Stack Similar Photos. Turning it on analyzes whatever hasn't been.
+    func setStacksSimilarPhotos(_ stacks: Bool) {
+        library.setFindsSimilarScenes(stacks)
+        reload(keepPosition: true)
+    }
+
+    private static let stackFlags: BrowseResult.Flags = [.livePhoto, .rawPair, .similarScenes, .nearDuplicates]
+
+    /// The current item, or the photo in the viewer, is a stack's cover with its members hidden.
+    public var canOpenStack: Bool {
+        guard let row = selection.currentRow, row < result.count else { return false }
+        let flags = result.flags[row]
+        return !flags.isDisjoint(with: Self.stackFlags) && !flags.contains(.openStack)
+    }
+
+    public var canCloseStack: Bool { !openStacks.isEmpty }
+
+    /// Command-Right: shows the current stack's members beside its cover, where the sort puts them.
+    public func openStack() {
+        guard canOpenStack, let asset = selection.currentAsset else { return }
+        openStacks.insert(asset)
+        reload(keepPosition: true)
+    }
+
+    /// Command-Left: hides the members of the stack the current item is in, or is the cover of, and
+    /// makes the cover current.
+    public func closeStack() {
+        guard canCloseStack, let asset = selection.currentAsset else { return }
+        if openStacks.remove(asset) != nil {
+            reload(keepPosition: true)
+            return
+        }
+        let store = library.store
+        Task {
+            let covers = (try? await store.stackCovers(of: asset)) ?? []
+            guard let cover = covers.first(where: openStacks.contains), selection.currentAsset == asset else { return }
+            openStacks.remove(cover)
+            reload(keepPosition: true, restoring: RestoredPlace(anchor: nil, anchorPosition: nil, current: cover))
+        }
+    }
+
     // MARK: Inspector
 
     /// Command-I.

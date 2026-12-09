@@ -61,7 +61,8 @@ public struct PhotonRootView: View {
             let handle = try await Task.detached(priority: .userInitiated) { try BrowserLibrary.open(url: url) }.value
             let settings = AppSettings.shared
             let library = BrowserLibrary(
-                handle, ejectScope: launch.ejectScope, thumbnailCacheByteLimit: settings.thumbnailCacheByteLimit)
+                handle, ejectScope: launch.ejectScope, thumbnailCacheByteLimit: settings.thumbnailCacheByteLimit,
+                findsSimilarScenes: settings.stacksSimilarPhotos)
             let model = BrowserModel(library: library, settings: settings)
             settings.browser = model
             if let layout = launch.layoutMode { model.setLayoutMode(layout) }
@@ -191,10 +192,7 @@ private struct BrowserShell: View {
                 .help("Add a folder to the library")
         }
         ToolbarItem { FavoriteButton(model: model) }
-        ToolbarItem {
-            Button("Inspector", systemImage: "info.circle") { model.toggleInspector() }
-                .help("Show or hide the inspector")
-        }
+        ToolbarItem { InspectorButton(model: model) }
         ToolbarItem { FullScreenButton() }
     }
 
@@ -397,6 +395,19 @@ private struct WindowReader: NSViewRepresentable {
 }
 
 /// Favorite or unfavorite what the commands act on. Its own view, because its state follows the selection.
+/// Filled while the inspector is showing. Its own view, so the toolbar doesn't rebuild when it changes.
+private struct InspectorButton: View {
+    let model: BrowserModel
+
+    var body: some View {
+        let isShown = model.isInspectorShown
+        Button("Inspector", systemImage: isShown ? "info.circle.fill" : "info.circle") { model.toggleInspector() }
+            .help(isShown ? "Hide the inspector" : "Show the inspector")
+            .accessibilityIdentifier("photon.inspectorButton")
+            .accessibilityValue(isShown ? "Shown" : "Hidden")
+    }
+}
+
 private struct FavoriteButton: View {
     let model: BrowserModel
 
@@ -548,6 +559,12 @@ public struct PhotonCommands: Commands {
                 isOn: Binding(get: { model?.expandsStacks == true }, set: { model?.setExpandsStacks($0) })
             )
             .disabled(model == nil)
+            // Their keys are the grid's and the list's, so the search field keeps Command-arrows. The
+            // current row isn't observed, so Open Stack stays enabled and does nothing off a stack.
+            Button("Open Stack    ⌘→") { model?.openStack() }
+                .disabled(model == nil)
+            Button("Close Stack    ⌘←") { model?.closeStack() }
+                .disabled(model?.canCloseStack != true)
             Button(model?.isInspectorShown == true ? "Hide Inspector" : "Show Inspector") { model?.toggleInspector() }
                 .keyboardShortcut("i", modifiers: .command)
                 .disabled(model == nil)

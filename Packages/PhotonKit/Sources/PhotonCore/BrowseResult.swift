@@ -57,6 +57,12 @@ public final class BrowseResult: Sendable {
         public static let livePhoto = Flags(rawValue: 8)
         /// The cover of a collapsed RAW+JPEG stack.
         public static let rawPair = Flags(rawValue: 16)
+        /// The cover of a similar-scene stack.
+        public static let similarScenes = Flags(rawValue: 32)
+        /// The cover of a near-duplicate stack.
+        public static let nearDuplicates = Flags(rawValue: 64)
+        /// The cover of a stack opened on its own, whose members show beside it.
+        public static let openStack = Flags(rawValue: 128)
     }
 
     public let assetIDs: [Int64]

@@ -79,10 +79,48 @@ struct MigrationTests {
     }
 
     @Test("The v6 schema matches its snapshot, which is v5's, because v6 changes only data")
-    func schemaSnapshotV6() async throws {
-        let store = try LibraryStore(url: temporaryURL())
-        #expect(try await schema(store) == (try snapshot("schema-v6")), "Add a migration instead of editing v6.")
+    func schemaSnapshotV6() throws {
+        let queue = try DatabaseQueue()
+        try LibraryMigrations.migrator.migrate(queue, upTo: "v6")
+        let schema = try queue.read { try String.fetchAll($0, sql: Self.schemaSQL).joined(separator: ";\n\n") + ";\n" }
+        #expect(schema == (try snapshot("schema-v6")), "Add a migration instead of editing v6.")
         #expect(try snapshot("schema-v6") == (try snapshot("schema-v5")))
+    }
+
+    @Test("The v7 schema matches its snapshot")
+    func schemaSnapshotV7() async throws {
+        let store = try LibraryStore(url: temporaryURL())
+        #expect(try await schema(store) == (try snapshot("schema-v7")), "Add a migration instead of editing v7.")
+    }
+
+    @Test("A v6 library upgrades in place, with every photo waiting for scene analysis")
+    func upgradeFromV6() async throws {
+        let url = temporaryURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do {
+            let queue = try DatabaseQueue(path: url.path)
+            try LibraryMigrations.migrator.migrate(queue, upTo: "v6")
+            try await queue.write { db in
+                try db.execute(
+                    sql: """
+                        INSERT INTO volumes (id, uuid, name, first_seen_at, last_seen_at) VALUES (1, 'U', 'Drive', 0, 0);
+                        INSERT INTO assets (id, kind, width, height, thumbnail_state, created_at) VALUES
+                            (1, 1, 4000, 3000, 2, 0), (2, 2, 1920, 1080, 2, 0), (3, 1, 4000, 3000, 0, 0);
+                        INSERT INTO file_instances (id, asset_id, volume_id, directory, name, size, modified_ns, index_state)
+                        VALUES (1, 1, 1, 'DCIM', 'a.jpg', 100, 1, 1), (2, 2, 1, 'DCIM', 'b.mov', 100, 1, 1),
+                            (3, 3, 1, 'DCIM', 'c.jpg', 100, 1, 1);
+                        INSERT INTO thumbnail_packs (id, tier, byte_count, last_used_at) VALUES (1, 1, 30, 0);
+                        INSERT INTO thumbnails (asset_id, tier, pack_id, byte_offset, byte_count, width, height)
+                        VALUES (1, 1, 1, 0, 10, 320, 240), (2, 1, 1, 10, 10, 320, 180);
+                        INSERT INTO stacks (id, kind, cover_asset_id, created_at) VALUES (1, 1, 1, 0);
+                        INSERT INTO stack_members (stack_id, asset_id, position) VALUES (1, 1, 0), (1, 3, 1);
+                        """)
+            }
+        }
+        let store = try LibraryStore(url: url)
+        // Only the photo with a finished thumbnail. The video and the photo still waiting aren't.
+        #expect(try await store.pendingSceneAnalysis(revision: 2, after: nil, limit: 10).map(\.assetID.rawValue) == [1])
+        #expect(try await store.details(of: AssetID(rawValue: 1))?.stackKind == .rawAndJPEG)
     }
 
     @Test("A v5 library upgrades in place, and videos no engine could read get another try")
@@ -252,7 +290,7 @@ struct MigrationTests {
         }
         for table in [
             "volumes", "assets", "file_instances", "stacks", "stack_members", "albums", "album_assets", "tags",
-            "asset_tags", "sessions",
+            "asset_tags", "sessions", "scene_prints",
         ] {
             #expect(tables.contains(table))
         }

@@ -30,6 +30,15 @@ public struct Tag: Hashable, Sendable, Identifiable {
 public enum StackKind: Int, Sendable, Hashable {
     case rawAndJPEG = 1
     case livePhoto = 2
+    /// Photos of one moment that look alike: a burst, or retakes a few seconds apart.
+    case similarScene = 3
+    /// Copies of one photo that aren't byte for byte the same: resized, recompressed or lightly edited.
+    case nearDuplicate = 4
+
+    /// Stacks come in two layers. Pairing finds files that belong together by name, and scene grouping
+    /// finds photos that look alike. An asset is in at most one stack of each layer, and a scene stack
+    /// holds a pair's cover but never its other members, so a RAW+JPEG burst collapses to one tile.
+    public var isScene: Bool { self == .similarScene || self == .nearDuplicate }
 }
 
 /// What the browser shows. Grid, list and viewer don't know which, because each is a query that gives
@@ -56,11 +65,20 @@ public struct BrowseOptions: Hashable, Sendable {
     public var expandsStacks: Bool
     /// Volumes that are online now. A source spanning volumes prefers their files for each asset.
     public var preferredVolumes: Set<VolumeID>
+    /// Covers of stacks opened one at a time, whose members show beside them.
+    public var openStacks: Set<AssetID>
+    /// Collapse similar scenes and near-duplicates. Off, they show as single photos, and pairs still collapse.
+    public var stacksScenes: Bool
 
-    public init(search: String = "", expandsStacks: Bool = false, preferredVolumes: Set<VolumeID> = []) {
+    public init(
+        search: String = "", expandsStacks: Bool = false, preferredVolumes: Set<VolumeID> = [],
+        openStacks: Set<AssetID> = [], stacksScenes: Bool = true
+    ) {
+        self.stacksScenes = stacksScenes
         self.search = search
         self.expandsStacks = expandsStacks
         self.preferredVolumes = preferredVolumes
+        self.openStacks = openStacks
     }
 }
 

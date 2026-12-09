@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
 /// is `left` for the left half of the main display, leaving room for a window to drop files on.
 /// `PHOTON_VIEWER_ROW` opens the viewer on a row after `PHOTON_VIEWER_DELAY` seconds, for looking at it
 /// without driving the app, `PHOTON_VIEWER_ZOOM` zooms in that many steps, and
-/// `PHOTON_VIEWER_SCROLL` that many wheel notches. `PHOTON_INSPECTOR=<row>` selects that row and shows the
+/// `PHOTON_VIEWER_SCROLL` that many wheel notches. `PHOTON_VIEWER_STACK=<n>` opens it on the nth similar-photos
+/// stack instead, to look at its strip. `PHOTON_INSPECTOR=<row>` selects that row and shows the
 /// inspector, for looking at it the same way. `PHOTON_HOVER_ROW=<row>` rests the pointer on that tile
 /// after 2 seconds, so that a video's preview plays in it. `PHOTON_VIDEO_PANEL=volume` or `speed` opens
 /// that panel above a video's bar in the viewer, a second after it opens. `PHOTON_OPEN_WINDOW` opens
@@ -42,9 +43,15 @@ enum DevelopmentHooks {
 
     static func scheduleViewer(model: BrowserModel) {
         let environment = ProcessInfo.processInfo.environment
-        guard let row = environment["PHOTON_VIEWER_ROW"].flatMap(Int.init) else { return }
+        let stack = environment["PHOTON_VIEWER_STACK"].flatMap(Int.init)
+        guard var row = environment["PHOTON_VIEWER_ROW"].flatMap(Int.init) ?? stack else { return }
         let delay = environment["PHOTON_VIEWER_DELAY"].flatMap(Double.init) ?? 2
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            if let stack {
+                // Bounded by the rows showing, and only once.
+                row = model.result.flags.indices.lazy.filter { model.result.flags[$0].contains(.similarScenes) }
+                    .dropFirst(stack).first ?? 0
+            }
             model.setViewMode(environment["PHOTON_VIEWER_LIST"] != nil ? .list : .tiles)
             model.select(row: row)
             model.openViewer()

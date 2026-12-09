@@ -89,6 +89,7 @@ extension LibraryStore {
         try db.execute(
             sql: "UPDATE assets SET thumbnail_state = 0, dominant_color = NULL WHERE id = ?",
             arguments: [asset.rawValue])
+        try invalidateScenePrint(of: asset, db)
     }
 
     /// Identical content, so whatever `source` already has saves `target` a read.
@@ -104,6 +105,7 @@ extension LibraryStore {
                 WHERE id = :target
                 """,
             arguments: ["source": source.rawValue, "target": target.rawValue])
+        try moveScenePrint(from: source, to: target, db)
     }
 
     // MARK: Reading

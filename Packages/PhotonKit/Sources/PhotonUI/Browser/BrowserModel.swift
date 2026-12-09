@@ -77,6 +77,8 @@ public final class BrowserModel {
     public internal(set) var search = ""
     /// Every member of a stack as its own tile, instead of the cover alone.
     public internal(set) var expandsStacks = false
+    /// Covers of stacks opened one at a time, with Command-Right. Closed again when the source changes.
+    public internal(set) var openStacks: Set<AssetID> = []
     /// The inspector column at the trailing edge.
     public var isInspectorShown = false
     /// The asset the inspector describes: the photo in the viewer, or else the current item.
@@ -224,6 +226,7 @@ public final class BrowserModel {
                     self.showMode?(self.viewMode)
                 }
                 self.search = ""
+                self.openStacks = []
                 self.selection.reset()
                 self.reload(keepPosition: false)
                 return
@@ -236,6 +239,7 @@ public final class BrowserModel {
         closeViewer(animated: false)
         source = session.source
         search = ""
+        openStacks = []
         sort = session.sort
         viewMode = BrowserViewMode(rawValue: session.viewMode) ?? .tiles
         showMode?(viewMode)
@@ -284,7 +288,8 @@ public final class BrowserModel {
         let width = layoutWidth
         let tile = CGFloat(tileSize)
         let options = BrowseOptions(
-            search: search, expandsStacks: expandsStacks, preferredVolumes: library.onlineVolumes)
+            search: search, expandsStacks: expandsStacks, preferredVolumes: library.onlineVolumes,
+            openStacks: openStacks, stacksScenes: settings.stacksSimilarPhotos)
 
         reloadTask = Task.detached(priority: .userInitiated) { [weak self] in
             let interval = Self.signposter.beginInterval("Query")

@@ -39,6 +39,7 @@ struct PolishTests {
             #expect(!first.keepsAspectRatio)
             #expect(first.newSourceViewMode == .tiles)
             #expect(first.reopensViewer)
+            #expect(first.stacksSimilarPhotos)
             #expect(first.thumbnailCacheLimit == 20)
             #expect(first.thumbnailCacheByteLimit == 20 << 30)
 
@@ -46,6 +47,7 @@ struct PolishTests {
             first.keepsAspectRatio = true
             first.newSourceViewMode = .list
             first.reopensViewer = false
+            first.stacksSimilarPhotos = false
             first.thumbnailCacheLimit = 5
 
             let second = AppSettings(defaults: defaults)
@@ -53,6 +55,7 @@ struct PolishTests {
             #expect(second.keepsAspectRatio)
             #expect(second.newSourceViewMode == .list)
             #expect(!second.reopensViewer)
+            #expect(!second.stacksSimilarPhotos)
             #expect(second.thumbnailCacheLimit == 5)
         }
     }

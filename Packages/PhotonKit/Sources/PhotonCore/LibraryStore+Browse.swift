@@ -21,7 +21,10 @@ extension LibraryStore {
             var columnsOut = BrowseColumns()
             let rows = try Row.fetchCursor(db, sql: columns.sql, arguments: StatementArguments(columns.arguments))
             while let row = try rows.next() { columnsOut.append(row, names: usesNames, sort: sort.key) }
-            if !options.expandsStacks { columnsOut.stacks = try StackMap.fetch(db) }
+            if !options.expandsStacks {
+                columnsOut.stacks = try StackMap.fetch(
+                    db, open: Set(options.openStacks.map(\.rawValue)), scenes: options.stacksScenes)
+            }
             return columnsOut
         }
         return raw.sorted(by: sort, preferring: options.preferredVolumes)
@@ -399,14 +402,23 @@ struct BrowseColumns: Sendable {
 }
 
 /// Which assets cover which, for collapsing stacks. Bounded by the number of stacked assets.
+///
+/// Two layers: a pair's cover hides its RAW or movie, and a scene's cover hides the rest of the scene,
+/// pair covers included. A RAW whose JPEG is hidden in a scene stays hidden, because its own cover is
+/// still in the result.
 struct StackMap: Sendable {
-    /// Member asset to its cover. Covers aren't here.
-    var coverOf: [Int64: Int64] = [:]
-    /// Cover asset to its stack's kind.
-    var kindOf: [Int64: StackKind] = [:]
+    /// Member asset to its pair's cover. Covers aren't here.
+    var pairCoverOf: [Int64: Int64] = [:]
+    /// Member asset to its scene's cover.
+    var sceneCoverOf: [Int64: Int64] = [:]
+    /// Cover asset to the flags its tile shows.
+    var flagsOf: [Int64: BrowseResult.Flags] = [:]
+    /// Covers whose stacks are open, so their members show.
+    var open: Set<Int64> = []
 
-    static func fetch(_ db: Database) throws -> StackMap {
+    static func fetch(_ db: Database, open: Set<Int64> = [], scenes: Bool = true) throws -> StackMap {
         var map = StackMap()
+        map.open = open
         let rows = try Row.fetchCursor(
             db,
             sql: """
@@ -414,32 +426,50 @@ struct StackMap: Sendable {
                 WHERE s.cover_asset_id IS NOT NULL
                 """)
         while let row = try rows.next() {
+            guard let kind = StackKind(rawValue: row[0]), scenes || !kind.isScene else { continue }
             let cover: Int64 = row[1]
             let member: Int64 = row[2]
             if member == cover {
-                if let kind = StackKind(rawValue: row[0]) { map.kindOf[cover] = kind }
+                map.flagsOf[cover, default: []].insert(flag(kind))
+            } else if kind.isScene {
+                map.sceneCoverOf[member] = cover
             } else {
-                map.coverOf[member] = cover
+                map.pairCoverOf[member] = cover
             }
         }
         return map
     }
 
-    /// Drops members whose cover is in the same result, and marks those covers. A member whose cover
-    /// isn't here stays, so a favorite RAW still shows in Favorites without its JPEG.
+    static func flag(_ kind: StackKind) -> BrowseResult.Flags {
+        switch kind {
+        case .livePhoto: .livePhoto
+        case .rawAndJPEG: .rawPair
+        case .similarScene: .similarScenes
+        case .nearDuplicate: .nearDuplicates
+        }
+    }
+
+    /// Drops members whose cover is in the same result, unless the cover's stack is open, and marks
+    /// those covers. A member whose cover isn't here stays, so a favorite RAW still shows in Favorites
+    /// without its JPEG.
     func collapse(_ order: [Int32], assets: [Int64], flags: inout [BrowseResult.Flags]) -> [Int32] {
-        guard !coverOf.isEmpty else { return order }
+        guard !flagsOf.isEmpty else { return order }
         var present = Set<Int64>()
-        present.reserveCapacity(kindOf.count)
-        for row in order where kindOf[assets[Int(row)]] != nil { present.insert(assets[Int(row)]) }
+        present.reserveCapacity(flagsOf.count)
+        for row in order where flagsOf[assets[Int(row)]] != nil { present.insert(assets[Int(row)]) }
         guard !present.isEmpty else { return order }
+        func hides(_ cover: Int64?) -> Bool {
+            guard let cover else { return false }
+            return present.contains(cover) && !open.contains(cover)
+        }
         var kept: [Int32] = []
         kept.reserveCapacity(order.count)
         for row in order {
             let asset = assets[Int(row)]
-            if let cover = coverOf[asset], present.contains(cover) { continue }
-            if present.contains(asset), let kind = kindOf[asset] {
-                flags[Int(row)].insert(kind == .livePhoto ? .livePhoto : .rawPair)
+            if hides(pairCoverOf[asset]) || hides(sceneCoverOf[asset]) { continue }
+            if let marks = flagsOf[asset] {
+                flags[Int(row)].formUnion(marks)
+                if open.contains(asset) { flags[Int(row)].insert(.openStack) }
             }
             kept.append(row)
         }

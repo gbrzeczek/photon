@@ -3,7 +3,7 @@ internal import GRDB
 /// Schema migrations. Migrations that have shipped are immutable, because user libraries must survive
 /// upgrades: to change the schema, add a new one. `SchemaSnapshotTests` fails if an old one is edited.
 enum LibraryMigrations {
-    static let current = "v6"
+    static let current = "v7"
 
     static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
@@ -13,6 +13,7 @@ enum LibraryMigrations {
         migrator.registerMigration("v4") { db in try db.execute(sql: v4) }
         migrator.registerMigration("v5") { db in try db.execute(sql: v5) }
         migrator.registerMigration("v6") { db in try db.execute(sql: v6) }
+        migrator.registerMigration("v7") { db in try db.execute(sql: v7) }
         return migrator
     }
 
@@ -238,6 +239,24 @@ enum LibraryMigrations {
         UPDATE file_instances SET index_state = 0, index_attempts = 0, index_error = NULL
         WHERE index_state != 0 AND asset_id IN (
             SELECT id FROM assets WHERE kind = 2 AND width IS NULL AND duration_seconds IS NULL
+        );
+        """
+
+    /// Similar scenes: what Vision makes of each photo's small thumbnail, keyed by asset because it
+    /// describes content. Scene stacks use the existing `stacks` tables, as kinds 3 and 4.
+    private static let v7 = """
+        CREATE TABLE scene_prints (
+            asset_id INTEGER PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE,
+            -- Prints from different revisions can't be compared, so a new one means analyzing again.
+            revision INTEGER NOT NULL,
+            -- A unit vector as 16-bit floats. NULL when Vision couldn't analyze the thumbnail.
+            print BLOB,
+            -- A short random projection of the print, for finding candidates across a whole library.
+            sketch BLOB,
+            -- Vision's overall aesthetics score, from -1 to 1, which chooses a stack's cover.
+            aesthetics REAL,
+            -- A screenshot, receipt or document, which never makes a similar scene.
+            is_utility INTEGER NOT NULL DEFAULT 0
         );
         """
 }

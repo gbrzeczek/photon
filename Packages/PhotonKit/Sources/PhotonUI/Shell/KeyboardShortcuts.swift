@@ -30,6 +30,7 @@ enum ShortcutTable {
         Row(context: "Grid and list", keys: "Cmd-A, Cmd-Shift-A", action: "Select all, select none"),
         Row(context: "Grid and list", keys: "Space, Return, Cmd-Down", action: "Open in the viewer"),
         Row(context: "Grid and list", keys: "Cmd-Up", action: "Go to the enclosing folder"),
+        Row(context: "Grid, list and viewer", keys: "Cmd-Right, Cmd-Left", action: "Open or close a stack"),
         Row(context: "Grid and list", keys: "Type a name", action: "Jump to a matching file name, in the list"),
         Row(context: "Grid", keys: "Cmd-Equals, Cmd-Minus", action: "Larger or smaller tiles"),
         Row(context: "Grid, list and viewer", keys: "Period", action: "Favorite or unfavorite"),

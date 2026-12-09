@@ -38,6 +38,7 @@ public final class BrowserLibrary {
     @ObservationIgnored let indexer: LibraryIndexer
     @ObservationIgnored let generator: ThumbnailGenerator
     @ObservationIgnored let loader: ThumbnailLoader
+    @ObservationIgnored let scenes: SceneAnalyzer
     @ObservationIgnored let originals: OriginalReader
     @ObservationIgnored let pasteboard: MediaPasteboard
     @ObservationIgnored let videoEngines = VideoEngines.standard
@@ -46,6 +47,12 @@ public final class BrowserLibrary {
     @ObservationIgnored private var monitor: VolumeEventMonitor?
     @ObservationIgnored private var backgroundTasks: [VolumeID: Task<Void, Never>] = [:]
     @ObservationIgnored private var rescanTasks: [VolumeID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var sceneTask: Task<Void, Never>?
+    /// Thumbnails finished during a scene run, so there may be more to analyze.
+    @ObservationIgnored private var analyzesAgain = false
+    @ObservationIgnored private var hasGroupedScenes = false
+    /// Settings' Stack Similar Photos. Off by default here, so tests and tools opt in.
+    @ObservationIgnored private var findsSimilarScenes: Bool
     /// Rescans that stopped for Add Folder, to start again when it's done.
     @ObservationIgnored private var interruptedRescans: [VolumeID: MountedVolume] = [:]
     @ObservationIgnored private var isConnecting = false
@@ -76,8 +83,9 @@ public final class BrowserLibrary {
     ///   - options: For tests, which inject failures here.
     public init(
         _ handle: LibraryHandle, ejectScope: EjectScope = .diskImagesOnly, options: IndexOptions = defaultOptions,
-        thumbnailCacheByteLimit: Int64? = nil
+        thumbnailCacheByteLimit: Int64? = nil, findsSimilarScenes: Bool = false
     ) {
+        self.findsSimilarScenes = findsSimilarScenes
         let store = handle.store
         self.store = store
         ejector = VolumeEjector(scope: ejectScope)
@@ -90,6 +98,7 @@ public final class BrowserLibrary {
         let generator = ThumbnailGenerator(
             store: store, packs: packs, scheduler: { indexer.scheduler(for: $0) }, video: StandardVideoThumbnailer())
         self.generator = generator
+        scenes = SceneAnalyzer(store: store, packs: packs)
         let loader = ThumbnailLoader(store: store, packs: packs, generator: generator, cache: ThumbnailMemoryCache())
         self.loader = loader
         let originals = OriginalReader(store: store, scheduler: { indexer.scheduler(for: $0) })
@@ -130,6 +139,12 @@ public final class BrowserLibrary {
         Task.detached(priority: .utility) { _ = MpvEngine.isAvailable }
         await refresh()
         await connectVolumes()
+        // Thumbnails stored earlier can be analyzed with every volume offline. It waits a little, so
+        // the first screen has the machine to itself.
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            startSceneAnalysis()
+        }
     }
 
     // MARK: Thumbnail cache
@@ -391,6 +406,43 @@ public final class BrowserLibrary {
             backgroundTasks[volume] = nil
             if !isIndexing { activity = "" }
             onContentChanged?()
+            startSceneAnalysis()
+        }
+    }
+
+    /// Similar scenes and near-duplicates, from stored thumbnails, for the whole library at once. One
+    /// run at a time, and one more if thumbnails finished meanwhile.
+    func setFindsSimilarScenes(_ finds: Bool) {
+        findsSimilarScenes = finds
+        if finds { startSceneAnalysis() }
+    }
+
+    private func startSceneAnalysis() {
+        guard findsSimilarScenes else { return }
+        guard sceneTask == nil else {
+            analyzesAgain = true
+            return
+        }
+        let scenes = scenes
+        let store = store
+        sceneTask = Task {
+            repeat {
+                analyzesAgain = false
+                let total = (try? await store.sceneAnalysisBacklog(revision: SceneAnalyzer.revision)) ?? 0
+                // A run that stopped after analyzing and before grouping groups at the next launch.
+                let report = try? await Task.detached(priority: .utility) { [hasGroupedScenes] in
+                    try await scenes.run(groupsAnyway: !hasGroupedScenes) { report in
+                        Task { @MainActor in
+                            guard !self.isIndexing, total > 0, self.backgroundTasks.isEmpty else { return }
+                            self.activity = "Finding similar photos: \(min(100, report.analyzed * 100 / total))%"
+                        }
+                    }
+                }.value
+                if report?.grouping != nil { hasGroupedScenes = true }
+                if !isIndexing, backgroundTasks.isEmpty, total > 0 { activity = "" }
+                if let grouping = report?.grouping, grouping.added + grouping.removed > 0 { onContentChanged?() }
+            } while analyzesAgain && findsSimilarScenes
+            sceneTask = nil
         }
     }
 

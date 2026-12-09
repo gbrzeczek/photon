@@ -25,11 +25,12 @@ Your files stay where they are. Photon doesn't import them, and it doesn't write
 - **List and tile views,** with smooth tile resizing.
 - **Keyboard navigation** through grid, list and full view.
 - **Organization:** favorites, albums, smart albums, tags and search.
+- **Similar photos stack up:** bursts, retakes and resized copies collapse into one tile, with the best shot on top. Cmd-Right opens a stack in place.
 - **Removable drives:** unplug a drive and still browse its thumbnails, favorites and albums. Reconnect it and carry on where you left off.
 - **Wide video support:** common formats through AVFoundation, and MKV, WebM, AVI and more through a bundled player.
 - **Fast on large libraries,** including on an external drive.
 
-**Later:** grouping similar scenes, cloud backup of favorites, and on-device face recognition.
+**Later:** cloud backup of favorites, and on-device face recognition.
 
 ## How it works
 

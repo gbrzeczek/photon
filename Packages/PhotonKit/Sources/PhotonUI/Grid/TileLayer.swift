@@ -139,6 +139,8 @@ final class TileArtwork {
     /// Which mark a row needs: a favorite's heart and a collapsed stack's symbol. Zero for none.
     static func markKey(_ flags: BrowseResult.Flags) -> Int {
         (flags.contains(.favorite) ? 1 : 0) | (flags.contains(.livePhoto) ? 2 : 0) | (flags.contains(.rawPair) ? 4 : 0)
+            | (flags.contains(.similarScenes) ? 8 : 0) | (flags.contains(.nearDuplicates) ? 16 : 0)
+            | (flags.contains(.openStack) ? 32 : 0)
     }
 
     /// White symbols with a soft shadow, so that they read over any picture, as in Photos.
@@ -149,6 +151,9 @@ final class TileArtwork {
         if key & 1 != 0 { names.append("heart.fill") }
         if key & 2 != 0 { names.append("livephoto") }
         if key & 4 != 0 { names.append("square.stack.fill") }
+        // An open stack shows its members beside it, so its cover says so with an outline.
+        if key & 8 != 0 { names.append(key & 32 != 0 ? "square.stack.3d.up" : "square.stack.3d.up.fill") }
+        if key & 16 != 0 { names.append(key & 32 != 0 ? "plus.square.on.square" : "plus.square.on.square.fill") }
         let configuration = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
         let symbols = names.compactMap {
             NSImage(systemSymbolName: $0, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)

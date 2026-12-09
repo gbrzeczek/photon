@@ -17,10 +17,12 @@ let usage = """
       photon-index generate <folder> [--count <n>] [--average-bytes <n>] [--seed <n>]
       photon-index videos <folder> [--seconds <n>] [--width <n>] [--height <n>]
       photon-index thumbnails <folder> [--database <file>] [--json <file>]
+      photon-index scenes [--database <file>] [--json <file>]
       photon-index seed --database <file> [--count <n>] [--seed <n>]
       photon-index showcase <folder> [--count <n>]
 
     thumbnails makes every thumbnail for a folder that has been scanned, reading it the way scan does.
+    scenes analyzes stored thumbnails with Vision and groups similar scenes. It reads no originals.
     seed writes a library with no real files, for measuring the grid. Its volume is always offline.
     scan refuses an external volume unless it's mounted read-only.
     videos writes the format test set: one real, playable clip per format AVFoundation writes, and the
@@ -205,6 +207,43 @@ func runThumbnails(path: String) async throws {
     }
 }
 
+func runScenes() async throws {
+    let store = try openStore()
+    let analyzer = SceneAnalyzer(store: store, packs: ThumbnailPackStore(store: store))
+    let run = Task { try await analyzer.run(groupsAnyway: true) }
+    signal(SIGINT, SIG_IGN)
+    let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    interrupt.setEventHandler { run.cancel() }
+    interrupt.resume()
+    let report = try await run.value
+    interrupt.cancel()
+    let clock = ContinuousClock()
+    let start = clock.now
+    let regroup = try await store.groupScenes(revision: SceneAnalyzer.revision)
+    let regroupSeconds = (clock.now - start) / .seconds(1)
+    let grouping = report.grouping ?? SceneGroupingReport()
+    let lines: [(String, String)] = [
+        ("outcome", report.outcome.rawValue),
+        ("analyzed", String(report.analyzed)),
+        ("failed", String(report.failed)),
+        ("seconds", format(report.seconds)),
+        ("photos per second", format(report.seconds > 0 ? Double(report.analyzed) / report.seconds : 0)),
+        ("stacks", String(grouping.stacks)),
+        ("stacked photos", String(grouping.stacked)),
+        ("pairs compared", String(grouping.compared)),
+        ("stacks added", String(grouping.added)),
+        ("stacks removed", String(grouping.removed)),
+        ("unchanged regroup seconds", format(regroupSeconds)),
+        ("unchanged regroup writes", String(regroup.added + regroup.removed)),
+    ]
+    for (label, value) in lines { print("\(label): \(value)") }
+    if let json = option("--json") {
+        let object = Dictionary(lines, uniquingKeysWith: { first, _ in first })
+        try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+            .write(to: URL(fileURLWithPath: json))
+    }
+}
+
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else { fail(usage) }
 do {
@@ -215,6 +254,7 @@ do {
     case ("generate", let path?): try runGenerate(path: path)
     case ("videos", let path?): try await runVideos(path: path)
     case ("thumbnails", let path?): try await runThumbnails(path: path)
+    case ("scenes", _): try await runScenes()
     case ("seed", _): try await runSeed()
     case ("showcase", let path?): try await runShowcase(path: path)
     default: fail(usage)

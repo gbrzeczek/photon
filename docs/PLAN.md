@@ -2,7 +2,7 @@
 
 Photon is a native macOS browser for photos and videos in local folders and on removable media. This document holds the scope, architecture, decisions that still constrain the code, and what's left.
 
-**Status:** Milestones 0–7b are done. Next is Milestone 8, duplicates. Open gaps are under [Known gaps](#known-gaps).
+**Status:** Milestones 0–8 are done. Next is Milestone 9, cloud backup. Open gaps are under [Known gaps](#known-gaps).
 
 ## Product scope
 
@@ -44,6 +44,7 @@ Photon is a native macOS browser for photos and videos in local folders and on r
 | Originals | Read-only. Rotation is non-destructive, in the database | Keeps content hashes stable |
 | Thumbnail sizes | 320 and 800 px long edge, JPEG at 0.75 | 320 px covers the default tile at 2x, 800 px the largest |
 | Browse rows | One row per asset. Exact duplicates show as one tile | The current item and selection are assets |
+| Similar scenes | Vision feature prints of the 320 px thumbnail, grouped by distance and capture time into stacks | Reads no originals, so it works offline, and runs once per photo |
 | Sorting | In process on integers or byte keys, not `ORDER BY` | A natural name sort in SQL costs seconds at 100k rows |
 | Video | AVFoundation first, libmpv fallback, behind `VideoEngine`. libmpv draws through its render API into a `CAOpenGLLayer` | Needs no patched mpv, and resizes correctly |
 | Eject | Disk images only, unless the app is on its real library with no development setting | The real drive is out of reach of every test and tool by construction |
@@ -62,7 +63,8 @@ Organization data attaches to content. Files are only locations of that content.
 | `library_roots` | Folders chosen for indexing: volume ID, relative path, last completed scan |
 | `assets` | One piece of content: hash, kind, dimensions, capture date, duration, dominant color, favorite, rotation |
 | `file_instances` | One copy on disk: asset, volume, relative path, size, modified time |
-| `stacks`, `stack_members` | RAW+JPEG pairs, Live Photos, later similar scenes |
+| `stacks`, `stack_members` | RAW+JPEG pairs, Live Photos, similar scenes and near-duplicates |
+| `scene_prints` | Each photo's feature print, sketch, aesthetics score and utility flag, from Vision |
 | `albums`, `album_assets` | Manual albums. Smart albums are saved queries in `albums.smart_query` |
 | `tags`, `asset_tags` | Tags |
 | `sessions` | Per-source view state: sort, zoom, view mode, anchor asset and offset, current item, viewer open |
@@ -135,6 +137,7 @@ Stages, each resumable from pending rows:
 2. **Metadata and hash** in one job and one read: the first 256 KB gives both. Other photos try 256 KB, then 4 MB, then the whole file up to 512 MB. HEIC and AVIF need a full read, because ImageIO can't read their metadata from a prefix.
 3. **Thumbnails**, after hashing, so a duplicate is never decoded twice. Embedded previews first for every photo, then full reads. A visible tile runs both at once for its own asset.
 4. **Pairing** into stacks, from the database alone, at the end of every run.
+5. **Scenes**, after thumbnails, from the small thumbnails alone. See [Similar scenes](#similar-scenes).
 
 Video metadata comes from a small parser of QuickTime and MP4 boxes, through the scheduler. Other containers use FFmpeg's demuxers through libmpv, stopping in mpv's `on_preloaded` hook so nothing decodes.
 
@@ -201,9 +204,27 @@ All of it attaches to assets and lives in the library, so it works the same offl
 - **Tags** are unique ignoring case. The inspector adds them with completion.
 - **Smart albums** are "match all" or "match any" of rules on favorite, kind, tag, album, file name or folder, file type, capture date and duration. Rules compile to SQL in `PhotonCore`. A rule this version doesn't know makes the album show nothing and uneditable, so an older Photon never rewrites a newer query.
 - **Search** (Command-F) filters what's showing. Every word must match the path, the start of a tag or album name, a kind, a year or a month name. It runs in the library and isn't saved.
-- **Stacks** come from pairing by name in the same folder: RAW with JPEG or HEIC (cover: the JPEG or HEIC), and a photo with a MOV or MP4 of at most 4 seconds (Live Photo, cover: the photo). A stack shows as its cover with a badge. View → Expand Stacks shows members. Copy and drag act on the cover.
-- **Inspector** (Command-I) describes the viewer's photo or the current item: format, dimensions, size, date, duration, rotation, favorite, tags, albums, stack, and every file holding the content, with Offline or Read Only.
+- **Stacks** come from pairing by name in the same folder: RAW with JPEG or HEIC (cover: the JPEG or HEIC), and a photo with a MOV or MP4 of at most 4 seconds (Live Photo, cover: the photo), and from [similar scenes](#similar-scenes). A stack shows as its cover with a badge. Command-Right opens the current item's stack in place, Command-Left closes it from any member, and View → Expand Stacks shows every member. In the viewer the same keys work, and a strip along the bottom shows the stack's photos in capture order, with the cover marked and the one showing outlined: its similar scene when scenes stack, or else its pair. Clicking one opens the stack and shows it. The strip's thumbnails come from memory, like the grid's. Opened stacks close when the source changes. Copy and drag act on the cover.
+- **Inspector** (Command-I, or More Info in the context menu, both toggles) describes the viewer's photo or the current item: format, dimensions, size, date, duration, rotation, favorite, tags, albums, stack, and every file holding the content, with Offline or Read Only.
 - **Sessions** are saved for every source.
+
+### Similar scenes
+
+Near-duplicates and similar scenes are stacks too, kinds 3 and 4, a layer above pairs. An asset is in at most one stack of each layer, and a scene holds a pair's cover but never its RAW or movie, so a RAW+JPEG burst is one tile. Exact duplicates are already one asset.
+
+- **Analysis.** `SceneAnalyzer` sends each photo's 320 px thumbnail through Vision once: `GenerateImageFeaturePrintRequest`, pinned to revision 2, and `CalculateImageAestheticsScoresRequest`. It reads only the thumbnail packs, so it never touches a user's drive and works with every volume offline. About 200 photos a second on the M4 Max. It runs after a volume's thumbnails finish, and 3 seconds after launch, unless Settings turns it off. `BrowserLibrary` leaves it off unless asked, so package tests' synthetic noise photos, which Vision puts about 0.11 apart, don't stack.
+- **Storage.** `scene_prints` keeps the print as a unit vector in 16-bit floats, a 64-float random projection of it (the sketch), the aesthetics score and Vision's utility flag. A new content hash deletes the row, a merge moves it, and a print of a thumbnail replaced meanwhile is dropped. A new revision analyzes everything again.
+- **Rules.** Distances are Euclidean between unit prints, 0 to 2:
+
+  | Stack | Distance | Also |
+  |---|---|---|
+  | Near-duplicate | 0.40 or less | Same shape (long edge over short, within 3%), and captured within 2 seconds when both have dates. Anywhere in the library |
+  | Similar scene | 0.40 or less | Both dated, at most 60 seconds apart, and neither a screenshot or document |
+
+  Links join stacks closest first. A stack holding a scene must stay one shot: no two of its photos more than 0.45 apart, and all taken within 2 minutes, so a slow drift of poses, or a group changing places, doesn't chain into one stack. Copies alone join through any link. A stack with any scene link is a similar scene. The cover is a favorite, then for near-duplicates the most pixels, then the best aesthetics score, then the oldest asset.
+- **Calibration.** On macOS's own landscape wallpapers at 320 px: resized, brightened, darkened and lightly cropped copies were 0.09–0.39 from their original, and different photos of one place at another time 0.50 and up. Unrelated landscapes had a median of 0.95. On a real library of 23,000 photos, retakes with a slightly different pose or angle were under 0.40, while from 0.40 people had moved, left or come in, or the framing had changed. The rules above stack 39% of that library, in stacks of at most 16, where the first rules (0.60, 2 minutes, chained) stacked 68% in stacks of up to 51.
+- **Grouping** reads the sketches, finds candidates, loads full prints only for those, and writes only stacks that differ. Candidates are pairs within 60 seconds (at most 256 neighbors each) whose sketches are close, and pairs of the same shape and moment found by block matrix products over all sketches. At 100k photos the candidate search takes about 1 second in release.
+- **Offline and read-only volumes** change nothing: everything comes from the library. A scene isn't organization data, so it keeps no asset without files alive.
 
 ### Keyboard navigation
 
@@ -225,6 +246,7 @@ All of it attaches to assets and lives in the library, so it works the same offl
 | Grid and list | Cmd-A, Cmd-Shift-A | Select all, select none |
 | Grid and list | Space, Return, Cmd-Down | Open in the viewer |
 | Grid and list | Cmd-Up | Go to the parent folder |
+| Grid, list and viewer | Cmd-Right, Cmd-Left | Open or close the current item's stack, as Finder's list does with folders. Not menu shortcuts, so they still move in the search field |
 | Grid and list | Type a name | Jump to a matching filename, in list view |
 | Grid | Cmd-Equals, Cmd-Minus | Change tile size |
 | Everywhere | Cmd-1, Cmd-2 | Tile view, list view |
@@ -266,6 +288,7 @@ Mouse and trackpad add: pinch, wheel or Command-scroll to zoom, double click to 
 | General | Keep aspect ratio in tiles, shared with the View menu | Off |
 | General | Reopen the viewer at launch | On |
 | General | Hover previews. Reduce Motion overrides | On |
+| General | Stack similar photos. Off, nothing is analyzed and scene stacks show every photo. Pairs still collapse | On |
 | Storage | Thumbnail cache limit: 5, 10, 20, 50 or 100 GB | 20 GB |
 
 Settings live in user defaults. A launch with any `PHOTON_` variable uses the `app.photon.Photon.development` domain, so tests and measurements never touch the user's settings, and `PHOTON_RESET_SETTINGS` empties it. Package tests keep settings in memory.
@@ -323,7 +346,7 @@ App/                 Thin macOS app target
 Packages/PhotonKit/
   PhotonCore         Schema, models, database, migrations
   PhotonIndex        Scanning, hashing, volumes, I/O scheduling
-  PhotonMedia        Metadata, decoding, thumbnails, pasteboard
+  PhotonMedia        Metadata, decoding, thumbnails, scene analysis, pasteboard
   PhotonVideo        VideoEngine and its implementations
   CMpv               libmpv's public headers. Nothing links libmpv
   PhotonUI           Grid, list, viewer, sidebar
@@ -375,7 +398,7 @@ In-app timers can miss hitches that Instruments sees, so use `xcrun xctrace reco
 | 6a | Rotation | A photo turns from the keyboard, shows turned everywhere, and its file is untouched | Done |
 | 7a | Release pipeline | A version tag on main that passed CI becomes a signed release | Done, first real tag untested |
 | 7b | Polish: Settings, welcome, help, screenshots, playback controls, scroll to top | Ready for daily use | Done |
-| 8 | Duplicates: near-duplicate detection, similar-scene stacks | Similar scenes collapse into one browsable tile | |
+| 8 | Duplicates: near-duplicate detection, similar-scene stacks | Similar scenes collapse into one browsable tile | Done |
 | 9 | Cloud backup: JSON export keyed by hash, then encrypted originals | Favorites can be restored after losing a drive | |
 | 10 | Faces: detection, bundled embedding model, clustering, correction UI | People can be browsed and corrected | |
 
@@ -403,6 +426,9 @@ This can't show a real USB failure's timing, the drive's own behavior when power
 - Album manual order, and dragging items onto an album.
 - Pack compaction.
 - Rotating videos. Playing backward in the fallback.
+- Choosing which near-duplicate to keep, and removing the rest. It must compare full contents first, through the file operations layer.
+- Face quality for choosing a scene's cover. Only aesthetics scores are used.
+- Correcting a scene by hand: splitting a stack, or keeping two photos apart.
 
 **Not verified on a real screen or real files:**
 
@@ -411,6 +437,8 @@ This can't show a real USB failure's timing, the drive's own behavior when power
 - Sound from either engine. Every test mutes.
 - Real camera files: phone HDR video, Dolby Vision, GoPro files on the T7, long files, MKVs with many tracks, subtitles and chapters. RAW stacks from real cameras. HDR photos in PQ and HLG.
 - The x86_64 slices.
+- Scene thresholds on a real library. They come from wallpapers and synthetic images, and a real burst, a document series or a run of near-identical shots may need them moved.
+- Scene analysis throughput and grouping time on the T7 library.
 - The shortcut table against Photos and Finder, and on non-US layouts.
 - A real refusal of removable-volume access, and a real `didRenameVolume`.
 - The first tag release, signing the 13 dylibs with the real certificate, and whether a removable-volume grant survives two releases.
@@ -450,10 +478,6 @@ A Live Photo is already a stack whose member is its MOV, and both the hover prev
 - The viewer shows the Live Photo badge, clickable to play.
 - Offline, nothing plays. Expanded stacks show the MOV as its own tile.
 - **Not decided:** whether it has its own Settings switch apart from video previews.
-
-### Duplicates and similar scenes
-
-Exact matches already come from content identity. Similar scenes combine Vision's `GenerateImageFeaturePrintRequest` with capture time, Vision's aesthetics and face quality scores can choose the cover, and results use the existing `stacks` tables.
 
 ### Cloud backup
 

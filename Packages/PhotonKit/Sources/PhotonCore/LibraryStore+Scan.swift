@@ -173,6 +173,7 @@ extension LibraryStore {
 
     /// Deletes an asset only when nothing refers to it: no file, and no organization data.
     /// An asset whose only file went away keeps its favorite, albums and tags, ready to reattach by hash.
+    /// A similar scene isn't organization data: scene grouping finds it again from the content.
     static func deleteAssetIfUnreferenced(_ id: Int64, _ db: Database) throws {
         try db.execute(
             sql: """
@@ -181,8 +182,10 @@ extension LibraryStore {
                 AND NOT EXISTS (SELECT 1 FROM file_instances WHERE asset_id = assets.id)
                 AND NOT EXISTS (SELECT 1 FROM album_assets WHERE asset_id = assets.id)
                 AND NOT EXISTS (SELECT 1 FROM asset_tags WHERE asset_id = assets.id)
-                AND NOT EXISTS (SELECT 1 FROM stack_members WHERE asset_id = assets.id)
-                AND NOT EXISTS (SELECT 1 FROM stacks WHERE cover_asset_id = assets.id)
+                AND NOT EXISTS (
+                    SELECT 1 FROM stack_members m JOIN stacks s ON s.id = m.stack_id
+                    WHERE m.asset_id = assets.id AND s.kind IN (1, 2))
+                AND NOT EXISTS (SELECT 1 FROM stacks WHERE cover_asset_id = assets.id AND kind IN (1, 2))
                 AND NOT EXISTS (SELECT 1 FROM sessions WHERE anchor_asset_id = assets.id)
                 AND NOT EXISTS (SELECT 1 FROM sessions WHERE current_asset_id = assets.id)
                 """,

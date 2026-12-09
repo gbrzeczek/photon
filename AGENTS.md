@@ -23,7 +23,7 @@ The video fallback needs Photon's own LGPL build of libmpv and FFmpeg in `Vendor
 brew install meson ninja pkgconf nasm && scripts/mpv/build.sh
 ```
 
-`photon-index` measures indexing outside the app and prints counts, never file names. Its other commands are `thumbnails`, `videos` (the format test set), `seed --count 100000` (a library with no files, for measuring the grid) and `showcase`.
+`photon-index` measures indexing outside the app and prints counts, never file names. Its other commands are `thumbnails`, `scenes` (Vision analysis and grouping, from stored thumbnails), `videos` (the format test set), `seed --count 100000` (a library with no files, for measuring the grid) and `showcase`.
 
 ```bash
 swift run --package-path Packages/PhotonKit -c release photon-index scan <folder> --database <file>
@@ -112,7 +112,7 @@ Dependencies point downward. `PhotonUI` must not reach around the layers to file
 | `App` | Thin app target: entry point, scenes, wiring |
 | `PhotonUI` | SwiftUI shell, and AppKit grid, list and viewer |
 | `PhotonVideo` | `VideoEngine`, AVFoundation and libmpv |
-| `PhotonMedia` | Decoding, thumbnails, pasteboard |
+| `PhotonMedia` | Decoding, thumbnails, scene analysis, pasteboard |
 | `PhotonIndex` | Scanning, hashing, volumes, I/O scheduling |
 | `PhotonCore` | Schema, models, database, migrations |
 

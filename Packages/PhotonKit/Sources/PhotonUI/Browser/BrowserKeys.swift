@@ -20,6 +20,15 @@ enum BrowserKeys {
                 model.openViewer()
                 return true
             }
+            // As in Finder's list view. Not menu shortcuts, so the search field keeps them for its text.
+            if flags == .command, key == .rightArrow {
+                model.openStack()
+                return true
+            }
+            if flags == .command, key == .leftArrow {
+                model.closeStack()
+                return true
+            }
             guard plain else { return false }
             switch key {
             case .delete, .deleteForward:
@@ -74,6 +83,15 @@ enum ViewerKeys {
         }
         if flags == .command, event.specialKey == .upArrow {
             model.closeViewer()
+            return true
+        }
+        // The grid's stack keys. Open, the arrows step through the stack; closed, the viewer is on its cover.
+        if flags == .command, event.specialKey == .rightArrow {
+            model.openStack()
+            return true
+        }
+        if flags == .command, event.specialKey == .leftArrow {
+            model.closeStack()
             return true
         }
         if let video = model.viewerVideo, handleVideo(event, flags: flags, video: video) { return true }

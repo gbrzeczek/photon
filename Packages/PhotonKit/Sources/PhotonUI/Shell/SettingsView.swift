@@ -45,6 +45,16 @@ struct GeneralSettings: View {
                             settings.browser?.setLayoutMode(keeps ? .aspect : .square)
                         }))
                 Toggle("Reopen the viewer at launch if it was open", isOn: $settings.reopensViewer)
+                Toggle(
+                    "Stack similar photos",
+                    isOn: Binding(
+                        get: { settings.stacksSimilarPhotos },
+                        set: { stacks in
+                            settings.stacksSimilarPhotos = stacks
+                            settings.browser?.setStacksSimilarPhotos(stacks)
+                        }))
+                    .help("Bursts, retakes and resized copies show as one tile, with the best shot on top.")
+                    .accessibilityIdentifier("photon.settings.similarPhotos")
             }
             Section {
                 Toggle("Play videos when the pointer rests on them", isOn: $settings.playsVideoPreviews)

@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import ImageIO
 import PhotonCore
+import PhotonMedia
 import Testing
 
 @testable import PhotonUI
@@ -10,6 +12,15 @@ import Testing
 @Suite("Organization in the browser", .serialized)
 @MainActor
 struct OrganizationBrowserTests {
+    private func until(_ seconds: Double = 20, _ condition: () async throws -> Bool) async throws -> Bool {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < deadline {
+            if try await condition() { return true }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
     private func withBrowser(count: Int = 60, _ body: (BrowserFixture) async throws -> Void) async throws {
         let fixture = try await BrowserFixture(count: count)
         defer { fixture.tearDown() }
@@ -143,6 +154,101 @@ struct OrganizationBrowserTests {
             #expect(browser.model.result.flags.filter { $0.contains(.rawPair) }.count == 1)
             await browser.waitForResult { browser.model.setExpandsStacks(true) }
             #expect(browser.model.itemCount == 4)
+        }
+    }
+
+    @Test("Command-Right opens the current stack in place, and Command-Left closes it from any member, in the viewer too")
+    func openAndCloseStack() async throws {
+        try await withBrowser(count: 0) { browser in
+            let store = browser.library.store
+            let volume = browser.scope.volume
+            let files = ["A.JPG", "A.CR3", "B.JPG"].map {
+                ScannedFile(name: $0, kind: .photo, size: 10, modifiedTime: FileTimestamp(nanoseconds: 1))
+            }
+            _ = try await store.applyDirectory(volume: volume, directory: "Root/Pairs", files: files)
+            var indexed: [IndexedFile] = []
+            for (offset, instance) in try await store.instances(volume: volume, directory: "Root/Pairs").enumerated() {
+                indexed.append(
+                    IndexedFile(
+                        instanceID: instance.id, size: instance.size, modifiedTime: instance.modifiedTime,
+                        hash: ContentHash(bytes: Data(repeating: UInt8(offset + 1), count: 32))!, metadata: nil))
+            }
+            _ = try await store.applyIndexed(indexed)
+            try await store.pairStacks(volume: volume)
+            await browser.waitForResult { browser.model.open(.allItems) }
+            #expect(browser.model.itemCount == 2)
+            let coverRow = try #require(browser.model.result.flags.firstIndex { $0.contains(.rawPair) })
+            let cover = browser.model.result.assetIDs[coverRow]
+            browser.model.select(row: coverRow)
+            #expect(browser.model.canOpenStack)
+
+            await browser.waitForResult { browser.press(.right, modifiers: .command) }
+            #expect(browser.model.itemCount == 3)
+            #expect(browser.model.openStacks == [AssetID(rawValue: cover)])
+            let openRow = try #require(browser.model.result.assetIDs.firstIndex(of: cover))
+            #expect(browser.model.result.flags[openRow].contains(.openStack))
+            #expect(!browser.model.canOpenStack)
+
+            // From the RAW, which is a member, closing goes back to the cover.
+            let names = try await store.browseRows(instances: browser.model.result.instanceIDs).map(\.path.name)
+            let member = try #require(names.firstIndex(of: "A.CR3"))
+            browser.model.select(row: member)
+            await browser.waitForResult { browser.press(.left, modifiers: .command) }
+            #expect(browser.model.itemCount == 2)
+            #expect(browser.model.openStacks.isEmpty)
+            #expect(browser.model.selection.currentAsset == AssetID(rawValue: cover))
+
+            // The viewer shows the stack in its strip, and the same keys open and close it there.
+            let strip = try #require(try await store.stackStrip(of: AssetID(rawValue: cover), scenes: true))
+            let raw = try #require(strip.members.first { $0.asset.rawValue != cover }?.asset)
+            // The fixture has no thumbnails, so each member gets one in memory, as the grid would leave it.
+            for member in strip.members {
+                let thumbnail = try #require(DecodedThumbnail.decodeForTesting(Self.jpeg()))
+                browser.library.loader.cache.insert(thumbnail, asset: member.asset)
+            }
+            browser.model.openViewer()
+            let viewer = browser.container.viewer
+            #expect(try await until { viewer.shownStack?.cover == AssetID(rawValue: cover) })
+            #expect(viewer.stackStripPicturedCells == 2)
+            await browser.waitForResult { browser.press(.right, modifiers: .command) }
+            #expect(browser.model.isViewerOpen && browser.model.itemCount == 3)
+            #expect(browser.model.selection.currentAsset == AssetID(rawValue: cover))
+            await browser.waitForResult { browser.press(.left, modifiers: .command) }
+            #expect(browser.model.itemCount == 2 && browser.model.isViewerOpen)
+
+            // Clicking a hidden member opens the stack and lands on it.
+            await browser.waitForResult { browser.model.viewerSelectStackMember(raw) }
+            #expect(browser.model.isViewerOpen && browser.model.itemCount == 3)
+            #expect(browser.model.selection.currentAsset == raw)
+            #expect(try await until { viewer.shownStack?.members.count == 2 })
+        }
+    }
+
+    /// A small gray JPEG.
+    private static func jpeg() -> Data {
+        let context = CGContext(
+            data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(gray: 0.5, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        CGImageDestinationFinalize(destination)
+        return data as Data
+    }
+
+    @Test("More Info shows the inspector, and choosing it again hides it")
+    func moreInfoToggles() async throws {
+        try await withBrowser { browser in
+            browser.press(.right)
+            for shown in [true, false] {
+                let menu = BrowserContextMenu.make(model: browser.model)
+                let index = try #require(menu.items.firstIndex { $0.title == "More Info" })
+                #expect(menu.items[index].state == (shown ? .off : .on))
+                menu.performActionForItem(at: index)
+                #expect(browser.model.isInspectorShown == shown)
+            }
         }
     }
 

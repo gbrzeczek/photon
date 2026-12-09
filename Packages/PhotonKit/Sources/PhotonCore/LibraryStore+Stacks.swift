@@ -65,12 +65,23 @@ extension LibraryStore {
                 report.removed += 1
             }
             for stack in wanted where stored[stack] == nil {
-                // An asset is in at most one stack. Anything else holding these is out of date.
+                // An asset is in at most one pair, so any other pair holding these is out of date. A scene
+                // may hold the cover but not the rest, which scene grouping finds again later.
                 let marks = databaseQuestionMarks(count: stack.members.count)
                 try db.execute(
-                    sql: "DELETE FROM stacks WHERE id IN (SELECT stack_id FROM stack_members WHERE asset_id IN (\(marks)))",
+                    sql: """
+                        DELETE FROM stacks WHERE kind IN (1, 2)
+                            AND id IN (SELECT stack_id FROM stack_members WHERE asset_id IN (\(marks)))
+                        """,
                     arguments: StatementArguments(stack.members))
                 report.removed += db.changesCount
+                let hidden = databaseQuestionMarks(count: stack.members.count - 1)
+                try db.execute(
+                    sql: """
+                        DELETE FROM stacks WHERE kind IN (3, 4)
+                            AND id IN (SELECT stack_id FROM stack_members WHERE asset_id IN (\(hidden)))
+                        """,
+                    arguments: StatementArguments(stack.members.dropFirst()))
                 try db.execute(
                     sql: "INSERT INTO stacks (kind, cover_asset_id, created_at) VALUES (?, ?, ?)",
                     arguments: [stack.kind.rawValue, stack.members[0], now.timeIntervalSince1970])

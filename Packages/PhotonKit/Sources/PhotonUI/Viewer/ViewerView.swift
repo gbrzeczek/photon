@@ -32,6 +32,8 @@ protocol ViewerHost: AnyObject {
     func viewerBeginDrag(event: NSEvent, frame: CGRect, contents: Any?)
     func viewerPrepareDrag()
     func viewerSwipe(_ direction: Int)
+    /// A photo in the stack strip was clicked.
+    func viewerSelectStackMember(_ asset: AssetID)
     /// What the status bar says while a slow read is under way.
     var viewerWaitingText: String { get }
 }
@@ -53,6 +55,8 @@ final class ViewerView: NSView, NSDraggingSource {
     private let flightPicture = PlainLayer()
     /// The video showing, when it is one. Its layer sits above `picture`, which keeps the thumbnail.
     private(set) var video: ViewerVideo!
+    /// The photos of the stack showing, when it's in one.
+    private let stackStrip: ViewerStackStrip
     private var pointerArea: NSTrackingArea?
 
     private(set) var isOpen = false
@@ -116,6 +120,7 @@ final class ViewerView: NSView, NSDraggingSource {
     ) {
         self.thumbnails = thumbnails
         self.images = images
+        stackStrip = ViewerStackStrip(thumbnails: thumbnails)
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -139,6 +144,8 @@ final class ViewerView: NSView, NSDraggingSource {
         layer?.addSublayer(flightClip)
         video = ViewerVideo(engines: videos, lookup: videoSource, in: self, above: picture)
         video.onChange = { [weak self] in self?.applyStatus() }
+        stackStrip.onSelect = { [weak self] asset in self?.host?.viewerSelectStackMember(asset) }
+        addSubview(stackStrip)
 
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
@@ -181,6 +188,27 @@ final class ViewerView: NSView, NSDraggingSource {
             placePicture()
         }
         video.layoutControls(in: bounds)
+        layoutStackStrip()
+    }
+
+    /// Along the bottom, above a video's controls.
+    private func layoutStackStrip() {
+        let width = stackStrip.preferredWidth(in: bounds.width)
+        let bottom = isVideo ? bounds.height - VideoControlsView.height - 32 : bounds.height - 20
+        stackStrip.frame = CGRect(
+            x: ((bounds.width - width) / 2).rounded(), y: bottom - ViewerStackStrip.height, width: max(width, 0),
+            height: ViewerStackStrip.height)
+    }
+
+    /// The stack the strip shows, for tests.
+    var shownStack: StackStrip? { stackStrip.isHidden ? nil : stackStrip.strip }
+    var stackStripPicturedCells: Int { stackStrip.picturedCells }
+
+    /// The stack the photo showing is in, or nil. It arrives once the photo has settled.
+    func showStack(_ strip: StackStrip?, for asset: AssetID) {
+        guard isOpen, !isClosing, asset == item?.asset else { return }
+        stackStrip.show(strip, current: asset)
+        layoutStackStrip()
     }
 
     override func updateTrackingAreas() {
@@ -315,6 +343,7 @@ final class ViewerView: NSView, NSDraggingSource {
         settleTask?.cancel()
         fullTask?.cancel()
         images.focus(current: nil, neighbors: [], wantsFull: false)
+        stackStrip.hide()
         // The flight back carries the thumbnail, as the flight in did.
         video.stop()
 
@@ -453,6 +482,8 @@ final class ViewerView: NSView, NSDraggingSource {
         isVideo = result.flags[row].contains(.video)
         quarterTurns = result.quarterTurns(row)
         item = next
+        stackStrip.setCurrent(next.asset)
+        layoutStackStrip()
         shownSurface = nil
         shownTier = .none
 
@@ -568,7 +599,9 @@ final class ViewerView: NSView, NSDraggingSource {
     }
 
     func thumbnailsReady() {
-        guard isOpen, shownTier < .preview else { return }
+        guard isOpen else { return }
+        stackStrip.refresh()
+        guard shownTier < .preview else { return }
         refreshPicture()
     }
 

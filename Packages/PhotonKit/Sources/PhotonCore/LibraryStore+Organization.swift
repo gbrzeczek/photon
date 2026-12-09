@@ -24,8 +24,40 @@ public struct AssetDetails: Hashable, Sendable {
     public var tags: [Tag]
     /// Manual albums holding the asset, by name.
     public var albums: [Album]
-    public var stackKind: StackKind?
-    public var stackMembers: [StackMember]
+    /// The pair first, then the scene, for an asset in both.
+    public var stacks: [Stack]
+
+    public struct Stack: Hashable, Sendable {
+        public var kind: StackKind
+        public var members: [StackMember]
+    }
+
+    public var stackKind: StackKind? { stacks.first?.kind }
+    public var stackMembers: [StackMember] { stacks.first?.members ?? [] }
+}
+
+/// One stack, as the viewer's strip shows it.
+public struct StackStrip: Hashable, Sendable {
+    public struct Member: Hashable, Sendable {
+        public var asset: AssetID
+        /// Any of its files, for asking after its thumbnail.
+        public var instance: FileInstanceID
+        public var isVideo: Bool
+        public var quarterTurns: Int
+    }
+
+    public var kind: StackKind
+    public var cover: AssetID
+    /// In capture order.
+    public var members: [Member]
+
+    public init(kind: StackKind, cover: AssetID, members: [Member]) {
+        self.kind = kind
+        self.cover = cover
+        self.members = members
+    }
+
+    public func index(of asset: AssetID) -> Int? { members.firstIndex { $0.asset == asset } }
 }
 
 extension LibraryStore {
@@ -294,19 +326,18 @@ extension LibraryStore {
                 arguments: [asset.rawValue]
             ).map(Self.album)
 
-            var kind: StackKind?
-            var members: [AssetDetails.StackMember] = []
-            if let stack = try Row.fetchOne(
+            var stacks: [AssetDetails.Stack] = []
+            let stackRows = try Row.fetchAll(
                 db,
                 sql: """
                     SELECT s.id, s.kind, s.cover_asset_id FROM stacks s JOIN stack_members m ON m.stack_id = s.id
-                    WHERE m.asset_id = ? LIMIT 1
+                    WHERE m.asset_id = ? ORDER BY s.kind
                     """,
                 arguments: [asset.rawValue])
-            {
-                kind = StackKind(rawValue: stack["kind"])
+            for stack in stackRows {
+                guard let kind = StackKind(rawValue: stack["kind"]) else { continue }
                 let cover: Int64? = stack["cover_asset_id"]
-                members = try Row.fetchAll(
+                let members = try Row.fetchAll(
                     db,
                     sql: """
                         SELECT m.asset_id, (SELECT name FROM file_instances WHERE asset_id = m.asset_id ORDER BY id LIMIT 1)
@@ -319,10 +350,63 @@ extension LibraryStore {
                     return AssetDetails.StackMember(
                         asset: AssetID(rawValue: id), name: row["name"] ?? "", isCover: id == cover)
                 }
+                stacks.append(AssetDetails.Stack(kind: kind, members: members))
             }
             return AssetDetails(
                 asset: found, locations: locations, tags: tags, albums: albums.filter { !$0.isSmart },
-                stackKind: kind, stackMembers: members)
+                stacks: stacks)
+        }
+    }
+
+    /// Covers of the stacks holding `asset`, scenes first. Bounded by the two layers.
+    public func stackCovers(of asset: AssetID) async throws -> [AssetID] {
+        try await pool.read { db in
+            try Int64.fetchAll(
+                db,
+                sql: """
+                    SELECT s.cover_asset_id FROM stacks s JOIN stack_members m ON m.stack_id = s.id
+                    WHERE m.asset_id = ? AND s.cover_asset_id IS NOT NULL ORDER BY s.kind DESC
+                    """,
+                arguments: [asset.rawValue]
+            ).map(AssetID.init(rawValue:))
+        }
+    }
+
+    /// The stack the viewer's strip shows for `asset`: its similar scene when `scenes` stacks them, or
+    /// else its pair. Members come in capture order, so the strip reads like the shoot.
+    public func stackStrip(of asset: AssetID, scenes: Bool) async throws -> StackStrip? {
+        try await pool.read { db in
+            // Scene kinds come after pair kinds.
+            let highest = (scenes ? StackKind.nearDuplicate : .livePhoto).rawValue
+            guard
+                let stack = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT s.id, s.kind, s.cover_asset_id FROM stacks s JOIN stack_members m ON m.stack_id = s.id
+                        WHERE m.asset_id = ? AND s.cover_asset_id IS NOT NULL AND s.kind <= ?
+                        ORDER BY s.kind DESC LIMIT 1
+                        """,
+                    arguments: [asset.rawValue, highest]),
+                let kind = StackKind(rawValue: stack["kind"])
+            else { return nil }
+            let members = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT a.id, a.kind, a.rotation, (SELECT MIN(f.id) FROM file_instances f WHERE f.asset_id = a.id)
+                        AS instance
+                    FROM stack_members m JOIN assets a ON a.id = m.asset_id
+                    WHERE m.stack_id = ?
+                    ORDER BY a.capture_date_ms IS NULL, a.capture_date_ms, m.position
+                    """,
+                arguments: [stack["id"] as Int64]
+            ).compactMap { row -> StackStrip.Member? in
+                guard let instance: Int64 = row["instance"] else { return nil }
+                return StackStrip.Member(
+                    asset: AssetID(rawValue: row["id"]), instance: FileInstanceID(rawValue: instance),
+                    isVideo: row["kind"] == MediaKind.video.rawValue, quarterTurns: row["rotation"])
+            }
+            guard members.count > 1 else { return nil }
+            return StackStrip(kind: kind, cover: AssetID(rawValue: stack["cover_asset_id"]), members: members)
         }
     }
 
