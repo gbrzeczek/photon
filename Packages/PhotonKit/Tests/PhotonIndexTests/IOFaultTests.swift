@@ -117,7 +117,7 @@ struct IOFaultTests {
             switch operation {
             case .open, .read: .fail(code: EIO)
             case .list: path.isEmpty ? .fail(code: EIO) : nil
-            case .status: nil
+            case .status, .modify: nil
             }
         }
 

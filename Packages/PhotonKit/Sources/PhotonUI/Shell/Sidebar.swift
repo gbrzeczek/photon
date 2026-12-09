@@ -8,7 +8,9 @@ struct LibrarySidebar: View {
     let editSmartAlbum: (Album?) -> Void
 
     private var roots: [FolderNode] {
-        FolderTree.build(library.folders) { root in
+        FolderTree.build(
+            library.folders, hidden: library.hiddenFolders, showsHidden: model.showsHiddenFolders
+        ) { root in
             library.volumes.first { $0.volume.id == root.volume }?.volume.name ?? "Volume"
         }
     }
@@ -95,9 +97,16 @@ struct LibrarySidebar: View {
     private func folder(_ node: FolderNode) -> AnyView {
         let label = row(node)
             .tag(BrowseSource.folder(node.scope))
-            .foregroundStyle(isOnline(node) ? .primary : .secondary)
+            .foregroundStyle(isOnline(node) && !node.isHidden ? .primary : .secondary)
             .help(tooltip(node))
             .contextMenu {
+                if !node.isRoot {
+                    let isHidden = library.hiddenFolders.contains(node.scope)
+                    Button(isHidden ? "Show Folder" : "Hide Folder") {
+                        model.setFolder(node.scope, hidden: !isHidden)
+                    }
+                    .disabled(!isHidden && node.isHidden)
+                }
                 if canEject(node) { Button(ejectTitle(node)) { library.eject(node.scope.volume) } }
             }
         guard let children = node.children, !children.isEmpty else { return AnyView(label) }
@@ -117,12 +126,12 @@ struct LibrarySidebar: View {
     private func tooltip(_ node: FolderNode) -> String {
         let volume = library.name(of: node.scope.volume)
         let path = node.scope.path.isEmpty ? volume : "\(volume) › " + node.scope.path.split(separator: "/").joined(separator: " › ")
-        return "\(node.name)\n\(path)"
+        return node.isHidden ? "\(node.name) (hidden)\n\(path)" : "\(node.name)\n\(path)"
     }
 
     private func row(_ node: FolderNode) -> some View {
         HStack {
-            Label(node.name, systemImage: isOnline(node) ? "folder" : "externaldrive.badge.xmark")
+            Label(node.name, systemImage: icon(node))
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer()
@@ -134,6 +143,11 @@ struct LibrarySidebar: View {
                     .help(ejectTitle(node))
             }
         }
+    }
+
+    private func icon(_ node: FolderNode) -> String {
+        if !isOnline(node) { return "externaldrive.badge.xmark" }
+        return node.isHidden ? "eye.slash" : "folder"
     }
 
     private func isOnline(_ node: FolderNode) -> Bool { library.onlineVolumes.contains(node.scope.volume) }

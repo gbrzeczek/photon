@@ -187,6 +187,8 @@ private struct BrowserShell: View {
             Menu("Sort", systemImage: "arrow.up.arrow.down") { SortMenuItems(model: model) }
                 .help("Sort order")
 
+            KindFilterMenu(model: model)
+
             Button("Add Folder…", systemImage: "folder.badge.plus", action: chooseFolder)
                 .disabled(library.isIndexing)
                 .help("Add a folder to the library")
@@ -247,9 +249,18 @@ private struct StatusBar: View {
     private var status: String {
         if model.isViewerOpen, !model.viewerStatus.isEmpty { return model.viewerStatus }
         let items = model.itemCount.formatted()
-        let noun = model.itemCount == 1 ? "item" : "items"
-        return model.selectedCount > 0
+        let noun = switch model.kindFilter {
+        case .photo?: model.itemCount == 1 ? "photo" : "photos"
+        case .video?: model.itemCount == 1 ? "video" : "videos"
+        case nil: model.itemCount == 1 ? "item" : "items"
+        }
+        let count = model.selectedCount > 0
             ? "\(model.selectedCount.formatted()) of \(items) selected" : "\(items) \(noun)"
+        switch model.kindFilter {
+        case .photo?: return count + " · Photos only"
+        case .video?: return count + " · Videos only"
+        case nil: return count
+        }
     }
 }
 
@@ -455,6 +466,38 @@ private struct WindowTitle: ViewModifier {
     }
 }
 
+/// Show all, photos only or videos only. Its own view, so a change doesn't rebuild the toolbar. The
+/// symbol fills while a filter is on, as Mail's does.
+private struct KindFilterMenu: View {
+    let model: BrowserModel
+
+    var body: some View {
+        let isOn = model.kindFilter != nil
+        Menu("Show", systemImage: isOn ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
+            KindFilterItems(model: model)
+        }
+        .help(isOn ? "Showing \(model.kindFilter == .photo ? "photos" : "videos") only" : "Show only photos or videos")
+        .accessibilityIdentifier("photon.kindFilter")
+    }
+}
+
+/// The filter's choices, for the toolbar and the View menu.
+struct KindFilterItems: View {
+    let model: BrowserModel
+
+    var body: some View {
+        Picker(
+            "Show",
+            selection: Binding(get: { model.kindFilter }, set: { model.setKindFilter($0) })
+        ) {
+            Text("Photos and Videos").tag(MediaKind?.none)
+            Text("Photos Only").tag(MediaKind?.some(.photo))
+            Text("Videos Only").tag(MediaKind?.some(.video))
+        }
+        .pickerStyle(.inline)
+    }
+}
+
 struct SortMenuItems: View {
     let model: BrowserModel
 
@@ -515,6 +558,20 @@ public struct PhotonCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .option])
                 .disabled(model == nil)
             Divider()
+            Button("Rename…") { model?.renameActionItem() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(model?.canRename != true)
+            Button("Move to Trash") {
+                // A menu takes Command-Delete before a text field does, so the search field gets it back.
+                if NSApp.keyWindow?.firstResponder is NSText {
+                    NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil)
+                } else {
+                    model?.moveActionItemsToTrash()
+                }
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(model?.canMoveToTrash != true)
+            Divider()
             Button(ejectTitle) { model?.ejectVolume() }
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(model?.canEjectVolume != true)
@@ -553,11 +610,19 @@ public struct PhotonCommands: Commands {
             Divider()
             if let model {
                 Menu("Sort By") { SortMenuItems(model: model) }
+                Menu("Show") { KindFilterItems(model: model) }
             }
             Toggle(
                 "Expand Stacks",
                 isOn: Binding(get: { model?.expandsStacks == true }, set: { model?.setExpandsStacks($0) })
             )
+            .disabled(model == nil)
+            Toggle(
+                "Show Hidden Folders",
+                isOn: Binding(
+                    get: { model?.showsHiddenFolders == true }, set: { model?.setShowsHiddenFolders($0) })
+            )
+            .keyboardShortcut(".", modifiers: [.command, .shift])
             .disabled(model == nil)
             // Their keys are the grid's and the list's, so the search field keeps Command-arrows. The
             // current row isn't observed, so Open Stack stays enabled and does nothing off a stack.

@@ -33,6 +33,8 @@ extension VolumeIOError {
 /// What a fault can interrupt.
 public enum IOOperation: Sendable {
     case open, read, status, list
+    /// A rename or a move to the Trash, which only the file operations layer makes.
+    case modify
 }
 
 /// A failure a disk image can't produce by itself. A forced detach fails every read at once, while a
@@ -161,6 +163,19 @@ public final class VolumeIOScheduler: Sendable {
                 size: info.st_size,
                 modifiedTime: FileTimestamp(
                     seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec))
+        }
+    }
+
+    /// Runs a change the user asked for, such as a rename or Move to Trash, on an I/O thread, with the
+    /// same suspension and cancellation as reads. Only `FileOperations` calls this, after checking the
+    /// volume can be written.
+    func modify<T: Sendable>(
+        _ path: RelativePath, priority: IOPriority, _ body: @escaping @Sendable () throws -> T
+    ) async throws -> T {
+        try await run(priority: priority) { token in
+            try token.check()
+            try self.applyFault(.modify, path.string)
+            return try body()
         }
     }
 

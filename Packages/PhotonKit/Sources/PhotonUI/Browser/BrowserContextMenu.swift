@@ -96,6 +96,17 @@ enum BrowserContextMenu {
         }
 
         menu.addItem(.separator())
+        let canModify = model.canModifyFiles
+        let rename = item("Rename…", #selector(MenuTarget.rename), enabled: canModify && model.renameRow != nil)
+        rename.keyEquivalent = "r"
+        rename.keyEquivalentModifierMask = [.command, .shift]
+        menu.addItem(rename)
+        let trash = item("Move to Trash", #selector(MenuTarget.moveToTrash), enabled: canModify && hasItems)
+        trash.keyEquivalent = "\u{8}"
+        trash.keyEquivalentModifierMask = .command
+        menu.addItem(trash)
+
+        menu.addItem(.separator())
         // Checked while the inspector shows, and choosing it again hides it.
         let info = item("More Info", #selector(MenuTarget.moreInfo), enabled: hasItems || model.isInspectorShown)
         info.state = model.isInspectorShown ? .on : .off
@@ -135,6 +146,8 @@ enum BrowserContextMenu {
             }
         }
 
+        @MainActor @objc func rename() { model.renameActionItem() }
+        @MainActor @objc func moveToTrash() { model.moveActionItemsToTrash() }
         @MainActor @objc func moreInfo() { model.toggleInspector() }
     }
 }
@@ -143,7 +156,11 @@ enum BrowserContextMenu {
 /// SwiftUI rows alike, and it's rare.
 @MainActor
 enum NamePrompt {
-    static func ask(_ title: String, message: String, initial: String, action: String = "OK") -> String? {
+    /// - Parameter selecting: How many UTF-16 units of `initial` to select, such as a file name without
+    ///   its extension. Nil selects it all.
+    static func ask(
+        _ title: String, message: String, initial: String, action: String = "OK", selecting: Int? = nil
+    ) -> String? {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -154,6 +171,14 @@ enum NamePrompt {
         field.setAccessibilityIdentifier("photon.name")
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
+        if let selecting {
+            // Once the field is editing, which happens inside the modal session.
+            RunLoop.main.perform(inModes: [.modalPanel, .default]) {
+                MainActor.assumeIsolated {
+                    field.currentEditor()?.selectedRange = NSRange(location: 0, length: min(selecting, initial.utf16.count))
+                }
+            }
+        }
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name

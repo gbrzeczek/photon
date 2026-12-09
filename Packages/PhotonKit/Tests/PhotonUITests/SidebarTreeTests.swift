@@ -33,4 +33,46 @@ struct SidebarTreeTests {
         }
         #expect(saved == [sub])
     }
+
+    @Test("Hiding the folder showing goes up to one that shows, and its photos leave every source")
+    func hideFolder() async throws {
+        let browser = try await BrowserFixture(count: 10)
+        defer { browser.tearDown() }
+        let model = browser.model
+        let sub = BrowseScope(volume: browser.scope.volume, path: browser.scope.path + "/Sub")
+        await browser.open(sub)
+        #expect(model.itemCount == 10)
+
+        model.setFolder(sub, hidden: true)
+        try await waitUntil { model.scope == browser.scope && model.itemCount == 0 && !model.isLoading }
+        #expect(browser.library.isHidden(sub))
+
+        model.setShowsHiddenFolders(true)
+        try await waitUntil { model.itemCount == 10 }
+        model.setShowsHiddenFolders(false)
+        try await waitUntil { model.itemCount == 0 }
+
+        model.setFolder(sub, hidden: false)
+        try await waitUntil { model.itemCount == 10 }
+        #expect(try await browser.library.store.hiddenFolders().isEmpty)
+    }
+
+    @Test("Photos only and videos only filter what's showing, and come back to both")
+    func kindFilter() async throws {
+        let browser = try await BrowserFixture(count: 10)
+        defer { browser.tearDown() }
+        let model = browser.model
+        #expect(model.itemCount == 10)
+        model.setKindFilter(.video)
+        try await waitUntil { model.itemCount == 0 }
+        model.setKindFilter(.photo)
+        try await waitUntil { model.itemCount == 10 }
+        model.setKindFilter(nil)
+        try await waitUntil { model.itemCount == 10 && model.kindFilter == nil }
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<300 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(condition())
+    }
 }

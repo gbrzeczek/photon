@@ -100,6 +100,10 @@ enum ViewerKeys {
             model.toggleFavorite()
             return true
         }
+        if event.charactersIgnoringModifiers?.lowercased() == "l", model.viewer?.isShowingLivePhoto == true {
+            model.viewer?.playLivePhoto()
+            return true
+        }
         if event.charactersIgnoringModifiers == " " {
             // A quick look toggle for a photo. A video plays and pauses, and Escape closes it.
             model.closeViewer()

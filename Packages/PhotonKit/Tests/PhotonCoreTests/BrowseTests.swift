@@ -270,3 +270,28 @@ struct ThumbnailRecordTests {
         #expect(try library.store.thumbnailLocationsBlocking(assets: [instance.assetID]).isEmpty)
     }
 }
+
+@Suite("Photos only and videos only")
+struct KindFilterTests {
+    private func names(_ library: TestLibrary, _ options: BrowseOptions) async throws -> Set<String> {
+        let result = try await library.store.browse(.allItems, sort: .default, options: options)
+        return Set(try await library.store.browseRows(instances: result.instanceIDs).map(\.path.name))
+    }
+
+    @Test("The filter keeps one kind, and a Live Photo's movie stays with its photo unless stacks expand")
+    func kinds() async throws {
+        let library = try await TestLibrary()
+        try await library.add("a.jpg")
+        let clip = try await library.add("clip.mov")
+        try await library.add("IMG_7.HEIC")
+        let motion = try await library.add("IMG_7.MOV")
+        try await library.execute("UPDATE assets SET kind = 2, duration_seconds = 3 WHERE id = ?", [motion.assetID.rawValue])
+        try await library.execute("UPDATE assets SET kind = 2, duration_seconds = 30 WHERE id = ?", [clip.assetID.rawValue])
+        try await library.store.pairStacks(volume: library.volume)
+
+        #expect(try await names(library, BrowseOptions()) == ["a.jpg", "clip.mov", "IMG_7.HEIC"])
+        #expect(try await names(library, BrowseOptions(kind: .photo)) == ["a.jpg", "IMG_7.HEIC"])
+        #expect(try await names(library, BrowseOptions(kind: .video)) == ["clip.mov"])
+        #expect(try await names(library, BrowseOptions(expandsStacks: true, kind: .video)) == ["clip.mov", "IMG_7.MOV"])
+    }
+}

@@ -69,6 +69,7 @@ Organization data attaches to content. Files are only locations of that content.
 | `tags`, `asset_tags` | Tags |
 | `sessions` | Per-source view state: sort, zoom, view mode, anchor asset and offset, current item, viewer open |
 | `expanded_folders` | Which sidebar folders are open |
+| `hidden_folders` | Folders the user hid, each with everything below it |
 | `thumbnail_packs`, `thumbnails` | Pack files on the internal disk, and each asset's offsets in them |
 
 Exact duplicates are several `file_instances` on one asset.
@@ -117,7 +118,8 @@ Rules:
 | Drag | Nothing to drag. The status bar says why, once per selection |
 | Show in Finder, Eject | Disabled |
 | Thumbnails and indexing | Stop with nothing marked failed, and resume after a reconnect |
-| Rename, Move to Trash | Not built. They must check `VolumeAccess.canModifyFiles` |
+| Rename, Move to Trash | Disabled, as on read-only volumes. See [File operations](#file-operations) |
+| Hide Folder | As usual. Only the library changes |
 
 **Read-only volumes** behave as online, with Read Only in the status bar.
 
@@ -203,10 +205,34 @@ All of it attaches to assets and lives in the library, so it works the same offl
 - **Albums** hold assets. No manual order yet.
 - **Tags** are unique ignoring case. The inspector adds them with completion.
 - **Smart albums** are "match all" or "match any" of rules on favorite, kind, tag, album, file name or folder, file type, capture date and duration. Rules compile to SQL in `PhotonCore`. A rule this version doesn't know makes the album show nothing and uneditable, so an older Photon never rewrites a newer query.
+- **Show** (the toolbar's filter, and View › Show) keeps photos only or videos only, in every source, on top of search. It's kept from one launch to the next, so the status bar says when it's on, and the toolbar's symbol fills. A Live Photo counts as a photo: its movie isn't among the videos unless stacks are expanded.
 - **Search** (Command-F) filters what's showing. Every word must match the path, the start of a tag or album name, a kind, a year or a month name. It runs in the library and isn't saved.
 - **Stacks** come from pairing by name in the same folder: RAW with JPEG or HEIC (cover: the JPEG or HEIC), and a photo with a MOV or MP4 of at most 4 seconds (Live Photo, cover: the photo), and from [similar scenes](#similar-scenes). A stack shows as its cover with a badge. Command-Right opens the current item's stack in place, Command-Left closes it from any member, and View → Expand Stacks shows every member. In the viewer the same keys work, and a strip along the bottom shows the stack's photos in capture order, with the cover marked and the one showing outlined: its similar scene when scenes stack, or else its pair. Clicking one opens the stack and shows it. The strip's thumbnails come from memory, like the grid's. Opened stacks close when the source changes. Copy and drag act on the cover.
 - **Inspector** (Command-I, or More Info in the context menu, both toggles) describes the viewer's photo or the current item: format, dimensions, size, date, duration, rotation, favorite, tags, albums, stack, and every file holding the content, with Offline or Read Only.
 - **Sessions** are saved for every source.
+
+### File operations
+
+Rename and Move to Trash are the only changes Photon makes to users' files, both through `FileOperations` in `PhotonIndex`, and both only on the user's command.
+
+- **Where they work.** Each file's volume must be writable (`VolumeAccess.canModifyFiles`). The menus enable them when the folder's volume is writable, or for a source spanning volumes, when any volume is. A file on a volume that isn't is refused, and the status bar says why.
+- **Through the scheduler.** Each change is one job on the volume's I/O scheduler, off the main thread, and cancelled on `willUnmount` like a read. Injected `modify` faults test failures.
+- **Only what the library recorded.** A file whose size or modified time differs from its row isn't touched, because it may not be what the user saw.
+- **Rename** (Cmd-Shift-R, one item: the viewer's photo, or the current item) uses `renamex_np` with `RENAME_EXCL`, so it never replaces a file, and allows a change of case alone. A name can't hold `/` or `:`, start with a period, or change to an extension of another kind. The row keeps its asset, so nothing attached is lost, and a rescan sees nothing new. The other files of a RAW+JPEG or Live Photo pair that share the name take the new one with their own extensions, so they stay paired. Either every file is renamed, or none is.
+- **Move to Trash** (Cmd-Delete) uses `FileManager.trashItem`, so files can be put back from Finder. A file that can't go stays where it is. Nothing is ever deleted outright. It asks first, until "Don't ask again". A collapsed RAW+JPEG or Live Photo goes with the rest of its pair, because its tile is one picture. A collapsed similar scene is only its cover. A trashed file's asset survives if anything refers to it, so a file put back finds its favorite, albums and tags again once it's hashed.
+- Pairing runs again after either, since pairs are found by name. Cmd-Delete in the search field still deletes text.
+
+### Hidden folders
+
+Hide Folder, in a sidebar folder's context menu, takes the folder and everything below it out of every source: the tree, All Items, Favorites, albums, tags, smart albums and search. A library root can't be hidden. Only the library changes, so it works offline and on read-only volumes, and the files stay indexed, so showing them again is instant. View › Show Hidden Folders (Cmd-Shift-Period, kept in Settings) shows them, dimmed in the tree with a crossed-out eye. Hiding the folder showing goes up to the nearest folder that shows.
+
+### Live Photos
+
+A Live Photo is a pair stack whose member is its MOV, found by name. Its motion plays through the volume's scheduler, like any video.
+
+- **Grid:** resting on the tile plays the motion once from the start, muted, through `TileVideoPreview`, then fades back to the still. It plays again only once the pointer has left the tile. Same delay, stops and Reduce Motion rule as video previews, and the same Settings switch.
+- **Viewer:** the still shows as a photo with zoom. When the viewer settles, the motion plays once with sound, following the video mute, in a layer above the picture that's there only while it plays. A LIVE badge on the photo's corner and the L key play it again, from fit. Zooming in or moving on stops it. Reduce Motion stops it playing by itself.
+- Offline, nothing plays. Expanded stacks show the MOV as its own tile.
 
 ### Similar scenes
 
@@ -235,7 +261,7 @@ Near-duplicates and similar scenes are stacks too, kinds 3 and 4, a layer above 
 - Tab moves focus between sidebar, content and inspector.
 - Help → Keyboard Shortcuts lists the table below. `PolishTests` checks that window against this table row for row, so keep them in step.
 
-**Shortcuts.** Some rows have no effect yet: rename and trash need the file operations layer. The checks against Photos and Finder, and on non-US layouts, haven't been done.
+**Shortcuts.** The checks against Photos and Finder, and on non-US layouts, haven't been done.
 
 | Context | Key | Action |
 |---|---|---|
@@ -260,6 +286,7 @@ Near-duplicates and similar scenes are stacks too, kinds 3 and 4, a layer above 
 | Everywhere | Cmd-R, Cmd-Option-R | Rotate right, rotate left (non-destructive, photos only) |
 | Everywhere | Cmd-Shift-R | Rename |
 | Everywhere | Cmd-Delete | Move to Trash |
+| Everywhere | Cmd-Shift-Period | Show or hide hidden folders |
 | Everywhere | Ctrl-Cmd-S | Show or hide the sidebar |
 | Everywhere | Ctrl-Cmd-F | Enter or leave full screen |
 | Viewer | Left, Right | Previous or next item, or pan when zoomed in |
@@ -267,6 +294,7 @@ Near-duplicates and similar scenes are stacks too, kinds 3 and 4, a layer above 
 | Viewer | Home, End | Go to the first or last item |
 | Viewer | Escape, Space, Cmd-Up | Close the viewer |
 | Viewer | Cmd-Equals, Cmd-Minus, Cmd-0 | Zoom in, zoom out, fit to window |
+| Viewer | L | Play a Live Photo's motion again |
 | Video | Space | Play or pause |
 | Video | J, K, L | Reverse, pause, play forward |
 | Video | Shift-Left, Shift-Right | Seek 5 seconds, as the skip buttons do |
@@ -419,19 +447,21 @@ This can't show a real USB failure's timing, the drive's own behavior when power
 
 **Not built:**
 
-- Rename and Move to Trash, through one file operations layer that checks `VolumeAccess.canModifyFiles`.
-- Live Photo motion. See [Live Photo motion](#live-photo-motion).
+- Undo for Rename and Move to Trash. Trashed files go back from Finder.
+- Renaming folders, and renaming several files at once.
 - Accessibility pass and VoiceOver checks.
 - Favoriting an unhashed file doesn't hash it at once. A provisional asset whose only file goes before hashing loses its favorite.
 - Album manual order, and dragging items onto an album.
 - Pack compaction.
 - Rotating videos. Playing backward in the fallback.
-- Choosing which near-duplicate to keep, and removing the rest. It must compare full contents first, through the file operations layer.
+- Choosing which near-duplicate to keep, and removing the rest. It must compare full contents first, through `FileOperations`.
 - Face quality for choosing a scene's cover. Only aesthetics scores are used.
 - Correcting a scene by hand: splitting a stack, or keeping two photos apart.
 
 **Not verified on a real screen or real files:**
 
+- Rename and Move to Trash on a real exFAT drive, and Move to Trash on a volume with no Trash. Tests use a folder on the internal disk, with a Trash of their own.
+- Live Photo motion from a real iPhone's HEIC and MOV, its sound, and the hover and viewer playback by a real pointer.
 - The fallback engine on screen: an MKV in the viewer, its controls, hover previews, full screen, resizing during playback. And its `PHOTON_PERF_OUT` pass.
 - Transport bar autohide, scrubber, scrub and hover previews by a real pointer.
 - Sound from either engine. Every test mutes.
@@ -468,16 +498,6 @@ Builds aren't notarized, so users approve them under Privacy & Security → Open
 **libmpv in CI.** `.github/actions/libmpv` restores the build from a cache keyed on `scripts/mpv/build.sh`, or builds it (about 15 minutes) and saves it. GitHub drops a cache after 7 days unused, and a PR's cache serves only that PR. The LGPL asks for source availability: the script names each upstream tag and commit.
 
 ## Future features
-
-### Live Photo motion
-
-A Live Photo is already a stack whose member is its MOV, and both the hover preview and the viewer already play video through the scheduler.
-
-- **Grid:** resting on the tile plays the motion once from the start, through `TileVideoPreview`, then fades back to the still photo. Same delay, stops and Reduce Motion rule as video previews.
-- **Viewer:** the still shows as a photo with zoom. Motion plays once with sound when the viewer settles, and again on demand, which needs a key that doesn't clash with Space. The player's layer sits above the picture only while it plays.
-- The viewer shows the Live Photo badge, clickable to play.
-- Offline, nothing plays. Expanded stacks show the MOV as its own tile.
-- **Not decided:** whether it has its own Settings switch apart from video previews.
 
 ### Cloud backup
 

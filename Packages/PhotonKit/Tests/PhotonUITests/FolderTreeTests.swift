@@ -56,4 +56,21 @@ struct FolderTreeTests {
         // Debug builds are slow, and this only has to rule out a quadratic pass over 50k folders.
         #expect(ContinuousClock.now - start < .seconds(1))
     }
+
+    @Test("A hidden folder leaves the tree with everything below it, or stays marked when hidden folders show")
+    func hidden() {
+        let folders = [
+            folder("Root", root: true), folder("Root/Keep"), folder("Root/Private"), folder("Root/Private/Deep"),
+            folder("Root/Private 2"),
+        ]
+        let hidden: Set = [BrowseScope(volume: volume, path: "Root/Private")]
+        let tree = FolderTree.build(folders, hidden: hidden) { _ in "Volume" }
+        #expect(tree[0].children?.map(\.name) == ["Keep", "Private 2"])
+
+        let shown = FolderTree.build(folders, hidden: hidden, showsHidden: true) { _ in "Volume" }
+        let children = shown[0].children ?? []
+        #expect(children.map(\.name) == ["Keep", "Private", "Private 2"])
+        #expect(children.map(\.isHidden) == [false, true, false])
+        #expect(children[1].children?.map(\.isHidden) == [true])
+    }
 }

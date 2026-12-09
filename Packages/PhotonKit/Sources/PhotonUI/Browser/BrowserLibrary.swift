@@ -17,6 +17,8 @@ public final class BrowserLibrary {
     public private(set) var tags: [Tag] = []
     /// Folders open in the sidebar's tree, kept in the library so the tree comes back as it was.
     public private(set) var expandedFolders: Set<BrowseScope> = []
+    /// Folders the user hid. Their files leave every source unless Show Hidden Folders is on.
+    public private(set) var hiddenFolders: Set<BrowseScope> = []
     public private(set) var volumes: [VolumeSummary] = []
     public private(set) var onlineVolumes: Set<VolumeID> = []
     /// What can be done with each online volume's files. Anything not here is offline.
@@ -42,6 +44,8 @@ public final class BrowserLibrary {
     @ObservationIgnored let originals: OriginalReader
     @ObservationIgnored let pasteboard: MediaPasteboard
     @ObservationIgnored let videoEngines = VideoEngines.standard
+    /// Rename and Move to Trash, the only changes Photon makes to users' files.
+    @ObservationIgnored let fileOperations: FileOperations
     @ObservationIgnored private var hasLoadedExpansion = false
     @ObservationIgnored private let packs: ThumbnailPackStore
     @ObservationIgnored private var monitor: VolumeEventMonitor?
@@ -91,6 +95,7 @@ public final class BrowserLibrary {
         ejector = VolumeEjector(scope: ejectScope)
         let indexer = LibraryIndexer(store: store, extractor: StandardMetadataReader(), options: options)
         self.indexer = indexer
+        fileOperations = FileOperations(store: store, indexer: indexer)
         var packOptions = ThumbnailPackOptions()
         if let thumbnailCacheByteLimit { packOptions.cacheByteLimit = thumbnailCacheByteLimit }
         let packs = ThumbnailPackStore(store: store, options: packOptions)
@@ -168,6 +173,15 @@ public final class BrowserLibrary {
             let scheduler = indexer.scheduler(for: row.volumeID)
         else { return nil }
         return VideoSource(path: row.path, size: row.size, modifiedTime: row.modifiedTime, scheduler: scheduler)
+    }
+
+    /// What a Live Photo's motion plays from, given its still. Nil when it isn't one, or its volume is
+    /// offline. Reads the library only.
+    nonisolated func livePhotoMotionSource(_ still: FileInstanceID) async -> VideoSource? {
+        guard let motion = try? await store.livePhotoMotion(of: still),
+            let scheduler = indexer.scheduler(for: motion.volumeID)
+        else { return nil }
+        return VideoSource(motion, scheduler: scheduler)
     }
 
     /// Runs one at a time, however many mount events arrive. One that arrives during a run gets one more.
@@ -284,6 +298,7 @@ public final class BrowserLibrary {
             if !hasLoadedExpansion {
                 hasLoadedExpansion = true
                 expandedFolders = try await store.expandedFolders()
+                hiddenFolders = try await store.hiddenFolders()
             }
             await refreshOrganization()
         } catch {
@@ -305,6 +320,23 @@ public final class BrowserLibrary {
         if expanded { expandedFolders.insert(scope) } else { expandedFolders.remove(scope) }
         let store = store
         Task { try? await store.setFolder(scope, expanded: expanded) }
+    }
+
+    /// Hides a folder, with everything below it, or shows it again. Shown at once, and saved behind it.
+    public func setFolder(_ scope: BrowseScope, hidden: Bool) async {
+        guard !scope.path.isEmpty, hidden != hiddenFolders.contains(scope) else { return }
+        if hidden { hiddenFolders.insert(scope) } else { hiddenFolders.remove(scope) }
+        try? await store.setFolder(scope, hidden: hidden)
+    }
+
+    /// Whether `scope` is hidden, or inside a hidden folder.
+    public func isHidden(_ scope: BrowseScope) -> Bool {
+        hiddenFolders.contains { $0.volume == scope.volume && (scope.path == $0.path || scope.path.hasPrefix($0.path + "/")) }
+    }
+
+    /// Photon renamed or trashed files. The sidebar may have lost a folder.
+    func filesDidChange() async {
+        await refresh()
     }
 
     /// Opens the folders above `scope`, from its library root down, so the tree shows it. The folder

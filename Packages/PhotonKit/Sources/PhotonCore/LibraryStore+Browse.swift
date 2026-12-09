@@ -16,7 +16,11 @@ extension LibraryStore {
         let usesNames = sort.key == .name || sort.key == .type
         let search = SearchQuery(options.search)
         let raw = try await pool.read { db in
-            let filter = AssetFilter.and([try AssetFilter.source(source, db), AssetFilter.search(search)])
+            let filter = AssetFilter.and([
+                try AssetFilter.source(source, db), AssetFilter.search(search),
+                options.showsHidden ? .everything : try AssetFilter.notHidden(db),
+                options.kind.map { AssetFilter.only($0, collapsingStacks: !options.expandsStacks) } ?? .everything,
+            ])
             let columns = BrowseColumns.fetchSQL(filter: filter, names: usesNames)
             var columnsOut = BrowseColumns()
             let rows = try Row.fetchCursor(db, sql: columns.sql, arguments: StatementArguments(columns.arguments))

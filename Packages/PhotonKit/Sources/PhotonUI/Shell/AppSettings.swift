@@ -1,4 +1,5 @@
 import Foundation
+import PhotonCore
 import Observation
 
 /// What the Settings window changes. Kept in user defaults, which live on the internal disk.
@@ -35,6 +36,19 @@ public final class AppSettings {
     public var stacksSimilarPhotos: Bool {
         didSet { defaults?.set(stacksSimilarPhotos, forKey: Key.similarPhotos) }
     }
+    /// Hidden folders show in the sidebar, and their files in every source. The View menu changes this.
+    public var showsHiddenFolders: Bool {
+        didSet { defaults?.set(showsHiddenFolders, forKey: Key.hiddenFolders) }
+    }
+    /// Show only photos or only videos, in every source. Nil shows both. Kept from one launch to the next,
+    /// and the status bar says when it's on.
+    public var kindFilter: MediaKind? {
+        didSet { defaults?.set(kindFilter?.rawValue ?? 0, forKey: Key.kindFilter) }
+    }
+    /// Move to Trash asks first, until the user says not to.
+    public var confirmsMoveToTrash: Bool {
+        didSet { defaults?.set(confirmsMoveToTrash, forKey: Key.confirmsTrash) }
+    }
     /// The most the thumbnail cache keeps, in gigabytes. Small thumbnails are kept whatever this says.
     public var thumbnailCacheLimit: Int {
         didSet { defaults?.set(thumbnailCacheLimit, forKey: Key.cacheLimit) }
@@ -54,6 +68,9 @@ public final class AppSettings {
         static let reopensViewer = "ReopensViewer"
         static let cacheLimit = "ThumbnailCacheLimitGB"
         static let similarPhotos = "StacksSimilarPhotos"
+        static let hiddenFolders = "ShowsHiddenFolders"
+        static let confirmsTrash = "ConfirmsMoveToTrash"
+        static let kindFilter = "KindFilter"
     }
 
     /// - Parameter defaults: Nil keeps everything in memory, as tests do.
@@ -64,6 +81,9 @@ public final class AppSettings {
         newSourceViewMode = (defaults?.object(forKey: Key.viewMode) as? Int).flatMap(BrowserViewMode.init) ?? .tiles
         reopensViewer = defaults?.object(forKey: Key.reopensViewer) as? Bool ?? true
         stacksSimilarPhotos = defaults?.object(forKey: Key.similarPhotos) as? Bool ?? true
+        showsHiddenFolders = defaults?.object(forKey: Key.hiddenFolders) as? Bool ?? false
+        kindFilter = (defaults?.object(forKey: Key.kindFilter) as? Int).flatMap(MediaKind.init(rawValue:))
+        confirmsMoveToTrash = defaults?.object(forKey: Key.confirmsTrash) as? Bool ?? true
         let limit = defaults?.object(forKey: Key.cacheLimit) as? Int ?? Self.defaultCacheLimit
         thumbnailCacheLimit = Self.cacheLimitChoices.contains(limit) ? limit : Self.defaultCacheLimit
     }

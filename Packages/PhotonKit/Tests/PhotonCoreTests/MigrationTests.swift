@@ -88,9 +88,36 @@ struct MigrationTests {
     }
 
     @Test("The v7 schema matches its snapshot")
-    func schemaSnapshotV7() async throws {
+    func schemaSnapshotV7() throws {
+        let queue = try DatabaseQueue()
+        try LibraryMigrations.migrator.migrate(queue, upTo: "v7")
+        let schema = try queue.read { try String.fetchAll($0, sql: Self.schemaSQL).joined(separator: ";\n\n") + ";\n" }
+        #expect(schema == (try snapshot("schema-v7")), "Add a migration instead of editing v7.")
+    }
+
+    @Test("The v8 schema matches its snapshot")
+    func schemaSnapshotV8() async throws {
         let store = try LibraryStore(url: temporaryURL())
-        #expect(try await schema(store) == (try snapshot("schema-v7")), "Add a migration instead of editing v7.")
+        #expect(try await schema(store) == (try snapshot("schema-v8")), "Add a migration instead of editing v8.")
+    }
+
+    @Test("A v7 library upgrades in place, with no folder hidden")
+    func upgradeFromV7() async throws {
+        let url = temporaryURL()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do {
+            let queue = try DatabaseQueue(path: url.path)
+            try LibraryMigrations.migrator.migrate(queue, upTo: "v7")
+            try await queue.write { db in
+                try db.execute(
+                    sql: "INSERT INTO volumes (id, uuid, name, first_seen_at, last_seen_at) VALUES (1, 'U', 'Drive', 0, 0)")
+            }
+        }
+        let store = try LibraryStore(url: url)
+        #expect(try await store.hiddenFolders().isEmpty)
+        let scope = BrowseScope(volume: VolumeID(rawValue: 1), path: "Private")
+        try await store.setFolder(scope, hidden: true)
+        #expect(try await store.hiddenFolders() == [scope])
     }
 
     @Test("A v6 library upgrades in place, with every photo waiting for scene analysis")

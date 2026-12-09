@@ -38,6 +38,15 @@ extension BrowserModel {
     /// Command-F.
     public func focusSearch() { searchFocusRequest += 1 }
 
+    /// Photos only, videos only, or both, in every source. Nil shows both.
+    public var kindFilter: MediaKind? { settings.kindFilter }
+
+    public func setKindFilter(_ kind: MediaKind?) {
+        guard kind != settings.kindFilter else { return }
+        settings.kindFilter = kind
+        reload(keepPosition: true)
+    }
+
     public func setExpandsStacks(_ expands: Bool) {
         guard expands != expandsStacks else { return }
         expandsStacks = expands

@@ -153,7 +153,9 @@ final class TileGridView: NSView, BrowserContent {
         self.model = model
         loader = model.library.loader
         let library = model.library
-        videoPreview = TileVideoPreview(engines: library.videoEngines, lookup: { await library.videoSource($0) })
+        videoPreview = TileVideoPreview(
+            engines: library.videoEngines, lookup: { await library.videoSource($0) },
+            motionLookup: { await library.livePhotoMotionSource($0) })
         super.init(frame: .zero)
         videoPreview.isEnabled = { [weak model] in model?.settings.playsVideoPreviews ?? false }
         tileLayout = TileLayout(mode: model.layoutMode)
@@ -1161,14 +1163,16 @@ final class TileGridView: NSView, BrowserContent {
     func hover(row: Int?) {
         guard !model.isViewerOpen, band == nil, press == nil, !isZooming, scrollZoom == nil, tileAnimation == nil,
             !isScrollingFast, let row, row < result.count,
-            result.flags[row].contains(.video), let tile = tiles[row], !tile.isHidden
+            !result.flags[row].isDisjoint(with: [.video, .livePhoto]), let tile = tiles[row], !tile.isHidden
         else {
             videoPreview.stop()
             return
         }
+        let flags = result.flags[row]
         videoPreview.hover(
             asset: AssetID(rawValue: result.assetIDs[row]), instance: FileInstanceID(rawValue: result.instanceIDs[row]),
-            tile: tile)
+            tile: tile, live: !flags.contains(.video) && flags.contains(.livePhoto),
+            quarterTurns: result.quarterTurns(row))
     }
 
     func stopVideoPreview() { videoPreview.stop() }

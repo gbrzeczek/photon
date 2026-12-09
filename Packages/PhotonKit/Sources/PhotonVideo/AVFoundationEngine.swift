@@ -128,7 +128,12 @@ final class AVFoundationPlayback: VideoPlayback {
     }
 
     private func reachedEnd() {
-        guard loops, !isClosed else { return }
+        guard !isClosed else { return }
+        guard loops else {
+            // Paused at the end, which a Live Photo's motion waits for.
+            notify()
+            return
+        }
         player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
         player.rate = 1
     }

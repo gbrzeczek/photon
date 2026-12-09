@@ -177,7 +177,8 @@ struct PolishTests {
         #expect(Set(window) == Set(plan.map { "\($0.0) | \($0.1)" }))
         #expect(window.count == plan.count)
         let hidden = ShortcutTable.rows.filter { !$0.isBuilt }.map(\.keys)
-        #expect(hidden == ["Cmd-Shift-R", "Cmd-Delete"])
+        // Every row is built now. A row added before its feature is marked here.
+        #expect(hidden.isEmpty)
         let shown = ShortcutTable.sections.flatMap(\.rows)
         #expect(shown.count == ShortcutTable.rows.count - hidden.count)
     }

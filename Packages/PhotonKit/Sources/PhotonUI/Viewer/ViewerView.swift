@@ -55,6 +55,8 @@ final class ViewerView: NSView, NSDraggingSource {
     private let flightPicture = PlainLayer()
     /// The video showing, when it is one. Its layer sits above `picture`, which keeps the thumbnail.
     private(set) var video: ViewerVideo!
+    /// A Live Photo's motion, over its still.
+    private(set) var livePhoto: ViewerLivePhoto!
     /// The photos of the stack showing, when it's in one.
     private let stackStrip: ViewerStackStrip
     private var pointerArea: NSTrackingArea?
@@ -116,7 +118,8 @@ final class ViewerView: NSView, NSDraggingSource {
     /// - Parameter videoSource: Where a video's file is, or nil while its volume is offline.
     init(
         thumbnails: ThumbnailLoader, images: ViewerImageLoader, videos: VideoEngines = .standard,
-        videoSource: @escaping ViewerVideo.SourceLookup = { _ in nil }
+        videoSource: @escaping ViewerVideo.SourceLookup = { _ in nil },
+        motionSource: @escaping ViewerVideo.SourceLookup = { _ in nil }
     ) {
         self.thumbnails = thumbnails
         self.images = images
@@ -144,6 +147,8 @@ final class ViewerView: NSView, NSDraggingSource {
         layer?.addSublayer(flightClip)
         video = ViewerVideo(engines: videos, lookup: videoSource, in: self, above: picture)
         video.onChange = { [weak self] in self?.applyStatus() }
+        livePhoto = ViewerLivePhoto(engines: videos, lookup: motionSource, in: self, above: picture)
+        livePhoto.isMuted = { [weak self] in self?.video.isMuted ?? false }
         stackStrip.onSelect = { [weak self] asset in self?.host?.viewerSelectStackMember(asset) }
         addSubview(stackStrip)
 
@@ -188,6 +193,7 @@ final class ViewerView: NSView, NSDraggingSource {
             placePicture()
         }
         video.layoutControls(in: bounds)
+        livePhoto.layoutBadge(in: bounds)
         layoutStackStrip()
     }
 
@@ -346,6 +352,7 @@ final class ViewerView: NSView, NSDraggingSource {
         stackStrip.hide()
         // The flight back carries the thumbnail, as the flight in did.
         video.stop()
+        livePhoto.stop()
 
         guard animated, !reducesMotion, shownSurface != nil, let tile else {
             guard animated else {
@@ -479,6 +486,7 @@ final class ViewerView: NSView, NSDraggingSource {
         neighborDirection = direction >= 0 ? 1 : -1
         if let previous, previous != next { thumbnails.cancel(previous.asset) }
         if video.asset != next.asset { video.stop() }
+        if livePhoto.asset != next.asset { livePhoto.stop() }
         isVideo = result.flags[row].contains(.video)
         quarterTurns = result.quarterTurns(row)
         item = next
@@ -538,6 +546,15 @@ final class ViewerView: NSView, NSDraggingSource {
             video.start(
                 asset: item.asset, instance: item.instance, aspect: CGFloat(result.aspects[row]),
                 autoplay: autoplaysVideos)
+        }
+        if !isVideo, let item, let result = host?.viewerResult, row < result.count,
+            result.flags[row].contains(.livePhoto)
+        {
+            // Once when the viewer arrives, not again when a volume comes back.
+            let arriving = livePhoto.asset != item.asset
+            livePhoto.show(
+                asset: item.asset, still: item.instance,
+                autoplay: arriving && autoplaysVideos && !reducesMotion && !geometry.isZoomedIn)
         }
         requestImages(wantsFull: false)
         fullTask = Task { [weak self] in
@@ -652,6 +669,8 @@ final class ViewerView: NSView, NSDraggingSource {
         let placed = geometry.isZoomedIn ? frame : backingAlignedRect(frame, options: .alignAllEdgesNearest)
         let shown = frame.width > 0 ? placed : .zero
         QuarterTurns.place(picture, in: shown, turns: quarterTurns)
+        if geometry.isZoomedIn { livePhoto.stopPlaying() }
+        livePhoto.place(frame: shown, quarterTurns: quarterTurns)
         picture.backgroundColor = shownSurface == nil ? placeholderColor : nil
         video.place(frame: shown)
     }
@@ -956,6 +975,14 @@ final class ViewerView: NSView, NSDraggingSource {
     /// Whether a video starts playing once the viewer settles on it. Tests turn it off.
     var autoplaysVideos = true
     var isShowingVideo: Bool { isOpen && isVideo }
+    var isShowingLivePhoto: Bool { isOpen && livePhoto.asset != nil }
+
+    /// L, or the Live badge: plays the motion again, from fit.
+    func playLivePhoto() {
+        guard isShowingLivePhoto else { return }
+        if geometry.isZoomedIn { setZoom(1, keeping: nil, animated: !reducesMotion) }
+        livePhoto.play()
+    }
     /// Runs a scroll's zoom out, since a test window has no display to drive it.
     func finishScrollZoomForTesting() {
         var time = 0.0

@@ -69,12 +69,20 @@ public struct BrowseOptions: Hashable, Sendable {
     public var openStacks: Set<AssetID>
     /// Collapse similar scenes and near-duplicates. Off, they show as single photos, and pairs still collapse.
     public var stacksScenes: Bool
+    /// Show the files of hidden folders. Off, they're left out of every source.
+    public var showsHidden: Bool
+    /// Only photos, or only videos. Nil shows both. A Live Photo is a photo, so with stacks collapsed its
+    /// movie isn't among the videos.
+    public var kind: MediaKind?
 
     public init(
         search: String = "", expandsStacks: Bool = false, preferredVolumes: Set<VolumeID> = [],
-        openStacks: Set<AssetID> = [], stacksScenes: Bool = true
+        openStacks: Set<AssetID> = [], stacksScenes: Bool = true, showsHidden: Bool = false,
+        kind: MediaKind? = nil
     ) {
+        self.kind = kind
         self.stacksScenes = stacksScenes
+        self.showsHidden = showsHidden
         self.search = search
         self.expandsStacks = expandsStacks
         self.preferredVolumes = preferredVolumes

@@ -52,6 +52,36 @@ struct AssetFilter {
         }
     }
 
+    /// Leaves out files in hidden folders and below them. Bounded by the number of hidden folders, which
+    /// the user chose one at a time.
+    static func notHidden(_ db: Database) throws -> AssetFilter {
+        let hidden = try Row.fetchAll(db, sql: "SELECT volume_id, relative_path FROM hidden_folders").map {
+            BrowseScope(volume: VolumeID(rawValue: $0["volume_id"]), path: $0["relative_path"])
+        }
+        guard !hidden.isEmpty else { return .everything }
+        let inside = or(hidden.map { scope in
+            let filter = BrowseColumns.filter(scope, alias: "f")
+            return AssetFilter(sql: filter.sql, arguments: filter.arguments)
+        })
+        return AssetFilter(sql: "NOT (\(inside.sql))", arguments: inside.arguments)
+    }
+
+    /// Photos only, or videos only. A Live Photo's movie belongs to its photo, so it isn't a video here
+    /// unless stacks are expanded.
+    static func only(_ kind: MediaKind, collapsingStacks: Bool) -> AssetFilter {
+        let filter = AssetFilter(sql: "a.kind = ?", arguments: [kind.rawValue.databaseValue])
+        guard kind == .video, collapsingStacks else { return filter }
+        return and([
+            filter,
+            AssetFilter(
+                sql: """
+                    a.id NOT IN (SELECT m.asset_id FROM stack_members m JOIN stacks s ON s.id = m.stack_id
+                        WHERE s.kind = ? AND s.cover_asset_id IS NOT m.asset_id)
+                    """,
+                arguments: [StackKind.livePhoto.rawValue.databaseValue]),
+        ])
+    }
+
     // MARK: Smart albums
 
     static func smart(_ query: SmartQuery, now: Date = Date(), timeZone: TimeZone = .current) -> AssetFilter {

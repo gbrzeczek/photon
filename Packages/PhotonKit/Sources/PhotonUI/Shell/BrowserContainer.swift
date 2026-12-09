@@ -23,7 +23,8 @@ final class BrowserContainerView: NSView {
         viewer = ViewerView(
             thumbnails: library.loader,
             images: ViewerImageLoader(read: { try await originals.read($0, priority: $1) }),
-            videos: library.videoEngines, videoSource: { await library.videoSource($0) })
+            videos: library.videoEngines, videoSource: { await library.videoSource($0) },
+            motionSource: { await library.livePhotoMotionSource($0) })
         commands = BrowserCommandResponder(model: model)
         super.init(frame: .zero)
         grid.autoresizingMask = [.width, .height]

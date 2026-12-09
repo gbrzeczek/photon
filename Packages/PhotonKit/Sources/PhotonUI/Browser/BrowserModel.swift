@@ -202,6 +202,7 @@ public final class BrowserModel {
     public func leaveVanishedFolder() {
         guard let source, !library.folders.isEmpty else { return }
         if !library.contains(source) { openFirstFolder() }
+        leaveHiddenFolder()
     }
 
     public func openFirstFolder() {
@@ -289,7 +290,8 @@ public final class BrowserModel {
         let tile = CGFloat(tileSize)
         let options = BrowseOptions(
             search: search, expandsStacks: expandsStacks, preferredVolumes: library.onlineVolumes,
-            openStacks: openStacks, stacksScenes: settings.stacksSimilarPhotos)
+            openStacks: openStacks, stacksScenes: settings.stacksSimilarPhotos,
+            showsHidden: settings.showsHiddenFolders, kind: settings.kindFilter)
 
         reloadTask = Task.detached(priority: .userInitiated) { [weak self] in
             let interval = Self.signposter.beginInterval("Query")
