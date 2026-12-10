@@ -78,7 +78,9 @@ struct VideoRemovableMediaTests {
     }
 
     @MainActor
-    private func until(timeout: Duration = .seconds(10), _ condition: () -> Bool) async -> Bool {
+    /// Polls a state the code under test changes. The limit is only there to end a test that hangs, so
+    /// it's generous: a loaded CI runner took more than 10 seconds to reattach and reopen a video.
+    private func until(timeout: Duration = .seconds(30), _ condition: () -> Bool) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while !condition() {
             if ContinuousClock.now > deadline { return false }
@@ -121,7 +123,9 @@ struct VideoRemovableMediaTests {
         let fresh = try #require(indexer.scheduler(for: volume))
         let again = AVFoundationEngine().makePlayback(for: VideoSource(instance, scheduler: fresh))
         defer { again.close() }
-        #expect(await until { again.status == .ready })
+        // Waits for the outcome, then says which, so a failure shows whether it failed or never finished.
+        #expect(await until { again.status != .loading })
+        #expect(again.status == .ready)
         again.seek(to: 2, exact: true)
         #expect(await until { abs(again.currentTime - 2) < 0.05 })
     }
@@ -169,7 +173,9 @@ struct VideoRemovableMediaTests {
         let fresh = try #require(indexer.scheduler(for: volume))
         let again = MpvEngine().makePlayback(for: VideoSource(instance, scheduler: fresh))
         defer { again.close() }
-        #expect(await until { again.status == .ready })
+        // Waits for the outcome, then says which, so a failure shows whether it failed or never finished.
+        #expect(await until { again.status != .loading })
+        #expect(again.status == .ready)
         again.seek(to: 1.5, exact: true)
         #expect(await until { abs(again.currentTime - 1.5) < 0.05 })
         again.close()

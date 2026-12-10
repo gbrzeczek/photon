@@ -127,6 +127,10 @@ public final class BrowserModel {
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// The source an `open` is looking up a session for, and which open is the latest. Indexing asks for
+    /// the first folder with every progress report, and only the latest open may land.
+    @ObservationIgnored private(set) var openingSource: BrowseSource?
+    @ObservationIgnored private var openGeneration = 0
     /// The restored session had the viewer open, so it opens again once its result lands.
     @ObservationIgnored private var opensViewerOnResult = false
     @ObservationIgnored private var lastContentReload = ContinuousClock.now
@@ -187,6 +191,9 @@ public final class BrowserModel {
     /// Returns false if there's no session.
     func restore(_ session: BrowseSession?, opensViewer: Bool = true) -> Bool {
         guard let session else { return false }
+        // A restored session replaces any open still looking up its own.
+        openGeneration += 1
+        openingSource = nil
         opensViewerOnResult = opensViewer && session.isViewerOpen
         apply(session)
         return true
@@ -212,12 +219,20 @@ public final class BrowserModel {
     public func open(_ scope: BrowseScope) { open(.folder(scope)) }
 
     public func open(_ source: BrowseSource) {
-        guard source != self.source else { return }
+        // Already showing, or on its way. A second open of the same source would land after the first
+        // and reset whatever happened in between.
+        guard source != self.source, source != openingSource else { return }
         closeViewer(animated: false)
         flushSession()
         backPlace = nil
+        openGeneration += 1
+        let generation = openGeneration
+        openingSource = source
         Task {
             let session = try? await library.store.session(for: source)
+            // A later open, or a restored session, has taken over.
+            guard generation == self.openGeneration else { return }
+            self.openingSource = nil
             guard let session else {
                 self.source = source
                 // A source opened for the first time takes the view chosen in Settings. Focus stays

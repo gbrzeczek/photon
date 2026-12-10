@@ -47,6 +47,8 @@ public final class BrowserLibrary {
     /// Rename and Move to Trash, the only changes Photon makes to users' files.
     @ObservationIgnored let fileOperations: FileOperations
     @ObservationIgnored private var hasLoadedExpansion = false
+    /// Tree and hidden-folder writes, one after another, so the library ends as the sidebar does.
+    @ObservationIgnored private var folderWrites: Task<Void, Never>?
     @ObservationIgnored private let packs: ThumbnailPackStore
     @ObservationIgnored private var monitor: VolumeEventMonitor?
     @ObservationIgnored private var backgroundTasks: [VolumeID: Task<Void, Never>] = [:]
@@ -319,14 +321,31 @@ public final class BrowserLibrary {
         guard expanded != expandedFolders.contains(scope) else { return }
         if expanded { expandedFolders.insert(scope) } else { expandedFolders.remove(scope) }
         let store = store
-        Task { try? await store.setFolder(scope, expanded: expanded) }
+        writeFolders { try? await store.setFolder(scope, expanded: expanded) }
+    }
+
+    /// The last folder write, which finishes after every one before it.
+    var folderWritesForTesting: Task<Void, Never>? { folderWrites }
+
+    /// Runs after every folder write before it. Separate tasks could land in any order, and opening
+    /// then closing a folder quickly would save it open.
+    @discardableResult
+    private func writeFolders(_ write: @escaping @Sendable () async -> Void) -> Task<Void, Never> {
+        let previous = folderWrites
+        let task = Task {
+            await previous?.value
+            await write()
+        }
+        folderWrites = task
+        return task
     }
 
     /// Hides a folder, with everything below it, or shows it again. Shown at once, and saved behind it.
     public func setFolder(_ scope: BrowseScope, hidden: Bool) async {
         guard !scope.path.isEmpty, hidden != hiddenFolders.contains(scope) else { return }
         if hidden { hiddenFolders.insert(scope) } else { hiddenFolders.remove(scope) }
-        try? await store.setFolder(scope, hidden: hidden)
+        let store = store
+        await writeFolders { try? await store.setFolder(scope, hidden: hidden) }.value
     }
 
     /// Whether `scope` is hidden, or inside a hidden folder.

@@ -24,14 +24,9 @@ struct SidebarTreeTests {
         library.setFolder(sub, expanded: true)
         library.setFolder(root, expanded: false)
         #expect(library.expandedFolders == [sub])
-        // Saved behind the change, so it's in the store once the write lands.
-        var saved: Set<BrowseScope> = []
-        for _ in 0..<100 {
-            saved = try await library.store.expandedFolders()
-            if saved == [sub] { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(saved == [sub])
+        // Saved behind the change, in order, so the last write is what the store keeps.
+        await library.folderWritesForTesting?.value
+        #expect(try await library.store.expandedFolders() == [sub])
     }
 
     @Test("Hiding the folder showing goes up to one that shows, and its photos leave every source")
@@ -69,6 +64,34 @@ struct SidebarTreeTests {
         try await waitUntil { model.itemCount == 10 }
         model.setKindFilter(nil)
         try await waitUntil { model.itemCount == 10 && model.kindFilter == nil }
+    }
+
+    @Test("Only the latest open lands, and opening a source on its way does nothing more")
+    func openRace() async throws {
+        let browser = try await BrowserFixture(count: 10)
+        defer { browser.tearDown() }
+        let model = browser.model
+        browser.model.select(row: 3)
+
+        // Indexing asks for the same folder with every report, before the first open has landed.
+        model.open(.favorites)
+        model.open(.favorites)
+        #expect(model.openingSource == .favorites)
+        // A later click wins over an earlier one, whichever lookup finishes first.
+        await browser.waitForResult {
+            model.open(.allItems)
+            #expect(model.openingSource == .allItems)
+        }
+        #expect(model.source == .allItems)
+        #expect(model.openingSource == nil)
+
+        // Nothing still on its way can reset what happens next.
+        model.select(row: 3)
+        model.openViewer()
+        await browser.open(browser.scope)
+        await browser.waitForResult { model.open(.allItems) }
+        model.select(row: 3)
+        #expect(model.openingSource == nil && model.source == .allItems && model.selection.currentRow == 3)
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {

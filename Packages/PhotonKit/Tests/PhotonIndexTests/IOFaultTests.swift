@@ -71,13 +71,21 @@ struct IOFaultTests {
     func stuckRead() async throws {
         let folder = try TemporaryFolder()
         try folder.write("a.bin", randomData(1000))
+        // The read holds its I/O thread until the test lets it go, however slow the machine is. The
+        // semaphore waits on the scheduler's own GCD thread, never on the cooperative pool.
+        let isStuck = SharedFlag()
+        let release = DispatchSemaphore(value: 0)
         let scheduler = VolumeIOScheduler(mountPoint: folder.path, faults: { operation, _ in
-            operation == .read ? .stall(.milliseconds(600)) : nil
+            guard operation == .read else { return nil }
+            isStuck.set()
+            release.wait()
+            return nil
         })
         let read = Task {
             try await scheduler.withFile(fileName("a.bin"), priority: .visible) { try $0.read(offset: 0, length: 100) }
         }
-        #expect(try await eventually { scheduler.statistics.openHandles == 1 })
+        #expect(try await eventually { isStuck.isSet })
+        #expect(scheduler.statistics.openHandles == 1)
 
         let clock = ContinuousClock()
         let start = clock.now
@@ -86,7 +94,8 @@ struct IOFaultTests {
         // A stuck read can't be interrupted, so a short wait reports that rather than hanging.
         #expect(await scheduler.waitUntilIdle(timeout: .milliseconds(50)) == false)
 
-        #expect(await scheduler.waitUntilIdle(timeout: .seconds(5)))
+        release.signal()
+        #expect(await scheduler.waitUntilIdle(timeout: .seconds(30)))
         #expect(scheduler.statistics.openHandles == 0)
         _ = try? await read.value
     }
