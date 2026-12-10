@@ -486,7 +486,7 @@ git tag v0.2 && git push origin v0.2
 1. `scripts/release/make-signing-certificate.sh <dir>` made the self-signed certificate, once. Never replace it: a removable-volume grant is tied to the bundle identifier plus the certificate, so a new one makes every user grant it again.
 2. It's stored as the secrets `PHOTON_SIGNING_CERTIFICATE_P12` (base64) and `PHOTON_SIGNING_CERTIFICATE_PASSWORD`. Without them the job fails rather than signing ad hoc. Ad-hoc signing loses permissions on every build.
 3. `scripts/release/import-signing-certificate.sh` puts it in a job keychain, which must be in the search list for `codesign` to find it.
-4. `scripts/release/build-dmg.sh` builds universal, signs nested code inside out and then the app with the certificate's SHA-1, checks the designated requirement names the certificate rather than a `cdhash`, and packs a signed DMG. It runs the same on a Mac.
+4. `scripts/release/build-dmg.sh` builds universal, signs nested code inside out and then the app with the certificate's SHA-1, checks the designated requirement names the certificate rather than a `cdhash`, and packs it in a DMG. The DMG stays unsigned, because Gatekeeper refuses to open a signed disk image that isn't notarized. It runs the same on a Mac.
 5. The workflow publishes a GitHub Release with the DMG and its SHA-256.
 
 `.github/workflows/release-check.yml` runs the same build with a throwaway certificate on PRs that touch it.

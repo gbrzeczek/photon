@@ -77,6 +77,8 @@ jobs:
         run: |
           DMG="$(ls "$RUNNER_TEMP"/release/Photon-*.dmg)"
           (cd "$RUNNER_TEMP/release" && shasum -a 256 -c "$(basename "$DMG").sha256")
+          # A signed DMG that isn't notarized is refused by Gatekeeper before it mounts.
+          if codesign --display "$DMG" 2>/dev/null; then echo "error: the DMG is signed" >&2; exit 1; fi
           MOUNT="$(mktemp -d)"
           hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG" >/dev/null
           trap 'hdiutil detach "$MOUNT" >/dev/null' EXIT

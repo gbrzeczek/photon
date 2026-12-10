@@ -61,7 +61,7 @@ TEST_RUNNER_PHOTON_UITEST_LIBRARY=<file> xcodebuild test -project Photon.xcodepr
 
 ### Releases
 
-Pushing a tag such as `v0.2`, matching `MARKETING_VERSION`, on a commit of main that passed CI releases a signed DMG. See [Distribution](docs/PLAN.md#distribution). Never commit the signing certificate, its `.p12` or its password, and never replace the certificate: users would lose their permissions.
+Pushing a tag such as `v0.2`, matching `MARKETING_VERSION`, on a commit of main that passed CI releases a DMG holding the signed app. See [Distribution](docs/PLAN.md#distribution). Never commit the signing certificate, its `.p12` or its password, and never replace the certificate: users would lose their permissions.
 
 ## Rules that must not be broken
 

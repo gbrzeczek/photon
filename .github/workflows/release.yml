@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a version tag on main makes a signed DMG on GitHub Releases. The tag is v<MARKETING_VERSION>,
+# Pushing a version tag on main makes a DMG of the signed app on GitHub Releases. The tag is v<MARKETING_VERSION>,
 # such as v0.2, or v<MARKETING_VERSION>.<anything>, such as v0.2.1, and its commit must have passed
 # CI on main, so a release never comes from a branch or from a commit whose tests failed.
 #

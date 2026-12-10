@@ -1,6 +1,6 @@
 #!/bin/bash
-# Builds Photon.app for release, signs it with the self-signed certificate, and packs it in a
-# signed DMG. The release workflow runs this, and it runs the same way on a Mac.
+# Builds Photon.app for release, signs it with the self-signed certificate, and packs it in an
+# unsigned DMG. The release workflow runs this, and it runs the same way on a Mac.
 #
 # Usage: build-dmg.sh --identity <sha1> --build-number <n> --output <dir> [--keychain <path>]
 #
@@ -127,7 +127,9 @@ if [ "$PLIST_VERSION" != "$BUILD_NUMBER" ]; then
   exit 1
 fi
 
-# The DMG holds the app and a link to Applications, for dragging across.
+# The DMG holds the app and a link to Applications, for dragging across. It stays unsigned:
+# Gatekeeper checks a signed disk image when it's opened and refuses one that isn't notarized,
+# while an unsigned one mounts and only the app is checked, at its first launch.
 STAGE="$WORK/dmg"
 mkdir -p "$STAGE"
 ditto "$APP" "$STAGE/Photon.app"
@@ -135,8 +137,6 @@ ln -s /Applications "$STAGE/Applications"
 DMG="$OUTPUT/Photon-$VERSION.dmg"
 rm -f "$DMG"
 hdiutil create -volname "Photon $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
-sign "$DMG"
-codesign --verify --strict --verbose=2 "$DMG"
 hdiutil verify "$DMG" >/dev/null
 (cd "$OUTPUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 
