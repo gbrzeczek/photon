@@ -11,12 +11,18 @@ enum SettingsPane: Hashable {
 /// Photon → Settings, Command-Comma. Two panes, as small as the choices are.
 public struct PhotonSettingsView: View {
     @State private var pane = SettingsPane.initial
+    private let updater: (any AppUpdater)?
 
-    public init() {}
+    /// - Parameter updater: Nil in a build that can't update, which leaves its settings out.
+    public init(updater: (any AppUpdater)? = nil) {
+        self.updater = updater
+    }
 
     public var body: some View {
         TabView(selection: $pane) {
-            Tab("General", systemImage: "gearshape", value: .general) { GeneralSettings(settings: .shared) }
+            Tab("General", systemImage: "gearshape", value: .general) {
+                GeneralSettings(settings: .shared, updater: updater)
+            }
             Tab("Storage", systemImage: "internaldrive", value: .storage) { StorageSettings(settings: .shared) }
         }
         .frame(width: 500)
@@ -26,6 +32,7 @@ public struct PhotonSettingsView: View {
 
 struct GeneralSettings: View {
     @Bindable var settings: AppSettings
+    var updater: (any AppUpdater)?
     @Environment(\.accessibilityReduceMotion) private var reducesMotion
 
     var body: some View {
@@ -68,6 +75,7 @@ struct GeneralSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if let updater { UpdateSettings(updater: updater) }
         }
         .formStyle(.grouped)
     }

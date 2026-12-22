@@ -11,6 +11,8 @@ on:
       - .github/workflows/release.yml
       - .github/workflows/release-check.yml
       - Photon.xcodeproj/**
+      - Config/**
+      - App/**
 
 permissions:
   contents: read
@@ -65,6 +67,12 @@ jobs:
         id: signing
         run: scripts/release/import-signing-certificate.sh "$RUNNER_TEMP/check.keychain-db" >> "$GITHUB_OUTPUT"
 
+      - name: Make a throwaway update key
+        run: |
+          KEYS="$(swift scripts/release/update-key.swift generate)"
+          echo "PHOTON_UPDATE_KEY=$(sed -n 1p <<< "$KEYS")" >> "$GITHUB_ENV"
+          /usr/libexec/PlistBuddy -c "Set :SUPublicEDKey $(sed -n 2p <<< "$KEYS")" Config/Info.plist
+
       - name: Build, sign and pack the DMG
         run: >
           scripts/release/build-dmg.sh
@@ -86,6 +94,21 @@ jobs:
           codesign --verify --strict --deep --verbose=2 "$MOUNT/Photon.app"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' \
             "$MOUNT/Photon.app/Contents/Info.plist"
+
+      # Checked with Sparkle's own tool as well, since Sparkle is what reads the signature.
+      - name: Make the update feed and check it
+        run: |
+          DMG="$(ls "$RUNNER_TEMP"/release/Photon-*.dmg)"
+          printf 'A <test> & "notes"\n\n* One\n' > "$RUNNER_TEMP/changes.md"
+          scripts/release/make-appcast.sh --dmg "$DMG" --url "https://example.com/Photon.dmg" \
+            --version 0.0.1 --build-number 1 --page "https://example.com/" \
+            --notes "$RUNNER_TEMP/changes.md" --output "$RUNNER_TEMP/appcast.xml"
+          xmllint --noout "$RUNNER_TEMP/appcast.xml"
+          SIGNATURE="$(xmllint --xpath 'string(//enclosure/@*[local-name()="edSignature"])' "$RUNNER_TEMP/appcast.xml")"
+          xcodebuild -resolvePackageDependencies -project Photon.xcodeproj -scheme Photon \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" >/dev/null
+          TOOL="$(find "$RUNNER_TEMP/packages/artifacts" -name sign_update -type f | grep -v old_dsa | head -1)"
+          "$TOOL" --verify --ed-key-file - "$DMG" "$SIGNATURE" <<< "$PHOTON_UPDATE_KEY"
 
       - name: Remove the keychain
         if: always()

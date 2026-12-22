@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000006 /* PhotonUI in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000005 /* PhotonUI */; };
+		A10000000000000000000052 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A10000000000000000000051 /* Sparkle */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -45,6 +46,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000006 /* PhotonUI in Frameworks */,
+				A10000000000000000000052 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -99,6 +101,7 @@
 			name = Photon;
 			packageProductDependencies = (
 				A10000000000000000000005 /* PhotonUI */,
+				A10000000000000000000051 /* Sparkle */,
 			);
 			productName = Photon;
 			productReference = A10000000000000000000002 /* Photon.app */;
@@ -146,6 +149,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				A10000000000000000000020 /* XCLocalSwiftPackageReference "Packages/PhotonKit" */,
+				A10000000000000000000050 /* XCRemoteSwiftPackageReference "Sparkle" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000011 /* Products */;
@@ -270,6 +274,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
 				INFOPLIST_KEY_NSRemovableVolumesUsageDescription = "Photon reads your photos and videos on external drives. It doesn't change them.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -292,6 +297,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
 				INFOPLIST_KEY_NSRemovableVolumesUsageDescription = "Photon reads your photos and videos on external drives. It doesn't change them.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -372,10 +378,26 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		A10000000000000000000050 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = exactVersion;
+				version = 2.11.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		A10000000000000000000005 /* PhotonUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PhotonUI;
+		};
+		A10000000000000000000051 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000000000000000000050 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

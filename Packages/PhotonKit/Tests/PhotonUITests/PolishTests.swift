@@ -215,5 +215,22 @@ struct PolishTests {
 
         let none = Acknowledgement.load(libmpvDirectory: folder.appending(path: "missing"))
         #expect(none.map(\.name) == ["GRDB"])
+
+        let sparkle = folder.appending(path: "Sparkle-MIT.txt")
+        try "Sparkle's license".write(to: sparkle, atomically: true, encoding: .utf8)
+        let both = Acknowledgement.load(sparkleLicense: sparkle, libmpvDirectory: nil)
+        #expect(both.map(\.name) == ["GRDB", "Sparkle"])
+        #expect(both[1].text == "Sparkle's license")
+    }
+
+    @Test("Only a release build in ordinary use updates itself")
+    func updatePolicy() {
+        let release: [String: Any] = ["SUPublicEDKey": "key", "CFBundleVersion": "80"]
+        #expect(UpdatePolicy.allowsUpdates(info: release, environment: ["HOME": "/"]))
+        #expect(!UpdatePolicy.allowsUpdates(info: release, environment: ["PHOTON_LIBRARY": "/tmp/a"]))
+        #expect(!UpdatePolicy.allowsUpdates(info: release, environment: ["XCTestBundlePath": "/tmp/a"]))
+        #expect(!UpdatePolicy.allowsUpdates(info: ["SUPublicEDKey": "key", "CFBundleVersion": "1"], environment: [:]))
+        #expect(!UpdatePolicy.allowsUpdates(info: ["SUPublicEDKey": "", "CFBundleVersion": "80"], environment: [:]))
+        #expect(!UpdatePolicy.allowsUpdates(info: [:], environment: [:]))
     }
 }

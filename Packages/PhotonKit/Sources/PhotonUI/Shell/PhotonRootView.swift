@@ -114,7 +114,7 @@ struct LaunchSettings {
         if environment["PHOTON_NO_VIEWER_RESTORE"] != nil || environment["PHOTON_PERF_OUT"] != nil {
             restoresViewer = false
         }
-        if !environment.keys.contains(where: { $0.hasPrefix("PHOTON_") || $0.hasPrefix("XCTest") }) {
+        if !AppSettings.isDevelopmentLaunch(environment: environment) {
             ejectScope = .anyExternalVolume
         }
     }
@@ -534,8 +534,12 @@ struct SortMenuItems: View {
 /// The app's menus, with their shortcuts. Each one acts on the focused window's browser.
 public struct PhotonCommands: Commands {
     @FocusedValue(\.browserModel) private var model
+    private let updater: (any AppUpdater)?
 
-    public init() {}
+    /// - Parameter updater: Nil in a build that can't update, which leaves its command out.
+    public init(updater: (any AppUpdater)? = nil) {
+        self.updater = updater
+    }
 
     private var isViewing: Bool { model?.isViewerOpen == true }
 
@@ -545,7 +549,7 @@ public struct PhotonCommands: Commands {
     }
 
     public var body: some Commands {
-        HelpCommands()
+        HelpCommands(updater: updater)
         CommandGroup(after: .newItem) {
             Button("New Album…") {
                 if let name = NamePrompt.ask("New Album", message: "", initial: "Untitled Album", action: "Create") {

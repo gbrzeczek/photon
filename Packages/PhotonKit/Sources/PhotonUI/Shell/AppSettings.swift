@@ -98,8 +98,13 @@ public final class AppSettings {
     /// The suite a test or measurement uses instead of the user's own settings.
     static let developmentSuite = "app.photon.Photon.development"
 
+    /// Whether anything about this launch says it's a test or a measurement.
+    nonisolated static func isDevelopmentLaunch(environment: [String: String]) -> Bool {
+        environment.keys.contains { $0.hasPrefix("PHOTON_") || $0.hasPrefix("XCTest") }
+    }
+
     static func launchDefaults(environment: [String: String] = ProcessInfo.processInfo.environment) -> UserDefaults {
-        guard environment.keys.contains(where: { $0.hasPrefix("PHOTON_") || $0.hasPrefix("XCTest") }),
+        guard isDevelopmentLaunch(environment: environment),
             let suite = UserDefaults(suiteName: developmentSuite)
         else { return .standard }
         if environment["PHOTON_RESET_SETTINGS"] != nil {

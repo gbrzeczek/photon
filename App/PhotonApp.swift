@@ -3,15 +3,17 @@ import SwiftUI
 
 @main
 struct PhotonApp: App {
+    @State private var updater = SparkleUpdater()
+
     var body: some Scene {
         WindowGroup {
             PhotonRootView()
         }
         .defaultSize(width: 1280, height: 800)
-        .commands { PhotonCommands() }
+        .commands { PhotonCommands(updater: updater) }
 
         Settings {
-            PhotonSettingsView()
+            PhotonSettingsView(updater: updater)
         }
 
         Window("Keyboard Shortcuts", id: PhotonWindowID.keyboardShortcuts) {

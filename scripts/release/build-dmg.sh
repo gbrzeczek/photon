@@ -61,6 +61,13 @@ for dylib in "$ROOT"/Vendor/mpv/lib/libmpv.2.dylib "$ROOT"/Vendor/mpv/lib/libavc
   fi
 done
 
+# A release without the update key could never be updated, so it's required here too.
+UPDATE_KEY="$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$ROOT/Config/Info.plist")"
+if [ -z "$UPDATE_KEY" ]; then
+  echo "error: SUPublicEDKey in Config/Info.plist is empty. Run scripts/release/make-update-key.sh once." >&2
+  exit 1
+fi
+
 # Xcode doesn't sign: a self-signed certificate isn't trusted on the build machine, and codesign
 # accepts it when given the fingerprint and keychain. Building for the generic destination makes a
 # universal binary, for Apple silicon and Intel Macs.
@@ -81,7 +88,15 @@ if [ ! -d "$APP" ]; then
   exit 1
 fi
 
+# Sparkle's installer. It's a bare executable, so the search below names it.
+AUTOUPDATE="$APP/Contents/Frameworks/Sparkle.framework/Versions/Current/Autoupdate"
+if [ ! -f "$AUTOUPDATE" ]; then
+  echo "error: Photon.app doesn't carry Sparkle." >&2
+  exit 1
+fi
+
 # Sign nested code first, deepest first, then the app itself. --deep is avoided, as Apple advises.
+# Links are skipped, because a framework's lead to code that's signed where it really is.
 echo "Signing with $IDENTITY"
 sign() {
   # The odd expansion keeps macOS's bash 3.2 from calling an empty array unbound.
@@ -89,11 +104,17 @@ sign() {
 }
 while IFS= read -r nested; do
   sign "$nested"
-done < <(find "$APP/Contents" -depth \( -name '*.framework' -o -name '*.dylib' -o -name '*.xpc' \
-  -o -name '*.appex' -o -name '*.app' \) -print)
+done < <(find "$APP/Contents" -depth ! -type l \( -name '*.framework' -o -name '*.dylib' -o -name '*.xpc' \
+  -o -name '*.appex' -o -name '*.app' -o -name Autoupdate \) -print)
 sign "$APP"
 
 codesign --verify --strict --deep --verbose=2 "$APP"
+codesign --verify --strict --verbose=2 "$AUTOUPDATE"
+AUTOUPDATE_REQUIREMENT="$(codesign --display --requirements - "$AUTOUPDATE" 2>&1)"
+if ! grep -q 'certificate leaf' <<< "$AUTOUPDATE_REQUIREMENT"; then
+  echo "error: Sparkle's installer isn't signed with the certificate." >&2
+  exit 1
+fi
 # A self-signed certificate gives a designated requirement of bundle identifier plus certificate,
 # which stays the same across builds. A cdhash requirement would mean the signing went wrong.
 REQUIREMENT="$(codesign --display --requirements - "$APP" 2>&1)"
@@ -126,6 +147,14 @@ if [ "$PLIST_VERSION" != "$BUILD_NUMBER" ]; then
   echo "error: CFBundleVersion is $PLIST_VERSION, not $BUILD_NUMBER." >&2
   exit 1
 fi
+
+# The keys come from Config/Info.plist, which Xcode merges with the ones it generates.
+for key in SUPublicEDKey SUFeedURL NSRemovableVolumesUsageDescription; do
+  if [ -z "$(/usr/libexec/PlistBuddy -c "Print :$key" "$APP/Contents/Info.plist" 2>/dev/null)" ]; then
+    echo "error: Photon.app's Info.plist has no $key." >&2
+    exit 1
+  fi
+done
 
 # The DMG holds the app and a link to Applications, for dragging across. It stays unsigned:
 # Gatekeeper checks a signed disk image when it's opened and refuses one that isn't notarized,

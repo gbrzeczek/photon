@@ -38,13 +38,15 @@ Favorites, albums and tags are attached to a file's content rather than its path
 
 The library database and thumbnails live on your Mac, which is why a disconnected drive stays browsable. See the [architecture notes](docs/PLAN.md#architecture) for details.
 
-**Built with:** Swift 6, SwiftUI, AppKit, AVFoundation, Vision, and SQLite through GRDB.
+**Built with:** Swift 6, SwiftUI, AppKit, AVFoundation, Vision, SQLite through GRDB, and Sparkle for updates.
 
 ## Installation
 
 Download the DMG from the [latest release](https://github.com/gbrzeczek/photon/releases/latest), for macOS 26 or later.
 
 These builds are self-signed, not notarized by Apple, so macOS blocks the first launch. To open one, try launching Photon, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
+
+Drag Photon to Applications before opening it, so that it can update itself. It asks at the first launch whether to check for updates automatically, and **Photon → Check for Updates…** checks at any time. Version 0.1.78 and earlier don't have this, so update those by hand once.
 
 ## Getting started
 
@@ -68,4 +70,4 @@ Click **Add Folder…**, or drag a folder onto the window. When the folder is on
 
 ## License
 
-To be decided. Photon includes GRDB under the MIT license, and its video fallback includes mpv, FFmpeg and their libraries under the LGPL and other open-source licenses. **Help → Acknowledgements** in the app shows each license.
+To be decided. Photon includes GRDB and Sparkle under the MIT license, and its video fallback includes mpv, FFmpeg and their libraries under the LGPL and other open-source licenses. **Help → Acknowledgements** in the app shows each license.

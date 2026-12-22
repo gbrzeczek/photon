@@ -22,16 +22,26 @@ struct Acknowledgement: Identifiable, Hashable, Sendable {
             THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             """)
 
+    /// Sparkle's license, from the app target's Resources. The package on its own doesn't include Sparkle.
+    static var sparkleLicense: URL? {
+        Bundle.main.url(forResource: "Sparkle-MIT", withExtension: "txt")
+    }
+
     /// Where the libmpv build phase copies its licenses.
     static var libmpvDirectory: URL? {
         Bundle.main.resourceURL?.appending(path: "Licenses/libmpv", directoryHint: .isDirectory)
     }
 
-    /// Everything in the app, GRDB first, then the fallback's libraries by name. Reads files, so it runs
+    /// Everything in the app, GRDB and Sparkle first, then the fallback's libraries by name. Reads files, so it runs
     /// off the main thread. The files are named `<Library>-<License>.txt`, as `scripts/mpv/build.sh`
     /// writes them, and `manifest.txt` gives the versions and commits.
-    static func load(libmpvDirectory: URL? = libmpvDirectory) -> [Acknowledgement] {
+    static func load(
+        sparkleLicense: URL? = sparkleLicense, libmpvDirectory: URL? = libmpvDirectory
+    ) -> [Acknowledgement] {
         var result = [grdb]
+        if let sparkleLicense, let text = try? String(contentsOf: sparkleLicense, encoding: .utf8) {
+            result.append(Acknowledgement(name: "Sparkle", license: "MIT", text: text))
+        }
         guard let directory = libmpvDirectory,
             let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path)
         else { return result }
@@ -99,7 +109,7 @@ enum AboutPanel {
         let body = """
             A fast browser for the photos and videos in your own folders and on external drives. Photon only reads your files, and never writes its own to your drives.
 
-            Includes GRDB under the MIT license, and the video fallback's mpv, FFmpeg and their libraries under the LGPL and other open-source licenses. Help → Acknowledgements has each license.
+            Includes GRDB and Sparkle under the MIT license, and the video fallback's mpv, FFmpeg and their libraries under the LGPL and other open-source licenses. Help → Acknowledgements has each license.
             """
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center

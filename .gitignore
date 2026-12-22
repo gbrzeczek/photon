@@ -11,6 +11,7 @@ xcuserdata/
 *.p12
 *.p12.base64
 *.keychain-db
+photon-update-key.txt
 
 # Our own libmpv and FFmpeg, built by scripts/mpv/build.sh
 Vendor/mpv/

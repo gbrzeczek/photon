@@ -49,6 +49,7 @@ Photon is a native macOS browser for photos and videos in local folders and on r
 | Video | AVFoundation first, libmpv fallback, behind `VideoEngine`. libmpv draws through its render API into a `CAOpenGLLayer` | Needs no patched mpv, and resizes correctly |
 | Eject | Disk images only, unless the app is on its real library with no development setting | The real drive is out of reach of every test and tool by construction |
 | Writable external drives | Read by the app, refused by `photon-index` | Indexing changes no byte of a writable exFAT volume. Tools stay strict |
+| Updates | Sparkle, linked by the app target alone, behind `AppUpdater`. Feed and DMG on GitHub Releases, signed with Photon's own Ed25519 key | Needs no Developer ID, and package tests stay free of it |
 | Distribution | No sandbox, no App Store. Self-signed DMGs from GitHub Actions | No paid program needed |
 
 ## Architecture
@@ -317,13 +318,14 @@ Mouse and trackpad add: pinch, wheel or Command-scroll to zoom, double click to 
 | General | Reopen the viewer at launch | On |
 | General | Hover previews. Reduce Motion overrides | On |
 | General | Stack similar photos. Off, nothing is analyzed and scene stacks show every photo. Pairs still collapse | On |
+| General | Check for updates automatically. Only in a build that can update | Asked at first launch |
 | Storage | Thumbnail cache limit: 5, 10, 20, 50 or 100 GB | 20 GB |
 
 Settings live in user defaults. A launch with any `PHOTON_` variable uses the `app.photon.Photon.development` domain, so tests and measurements never touch the user's settings, and `PHOTON_RESET_SETTINGS` empties it. Package tests keep settings in memory.
 
 An empty library shows a welcome with Add Folder… as the default button, which also takes a dropped folder. It waits until the library's folders have been read, so it never flashes at launch.
 
-Help has Keyboard Shortcuts, Acknowledgements (GRDB, then the licenses and manifest the libmpv build wrote) and a link to the repository.
+Help has Keyboard Shortcuts, Acknowledgements (GRDB and Sparkle, then the licenses and manifest the libmpv build wrote) and a link to the repository.
 
 `scripts/screenshots/make.sh` draws a showcase library with `photon-index showcase` and captures the README's screenshots in both appearances. Never use real photos.
 
@@ -370,7 +372,8 @@ PhotonVideo never links libmpv. `MpvLibrary` loads it with `dlopen` from the app
 ### Repository layout
 
 ```text
-App/                 Thin macOS app target
+App/                 Thin macOS app target, and Sparkle behind AppUpdater
+Config/Info.plist    Sparkle's keys, merged with the Info.plist Xcode generates
 Packages/PhotonKit/
   PhotonCore         Schema, models, database, migrations
   PhotonIndex        Scanning, hashing, volumes, I/O scheduling
@@ -382,7 +385,7 @@ Packages/PhotonKit/
   photon-index       Development tool for measuring indexing
 UITests/             XCUITests, which need an unlocked screen
 scripts/mpv/         libmpv build, embed phase, test clips
-scripts/release/     Signing and DMG
+scripts/release/     Signing, DMG and update feed
 scripts/screenshots/ README screenshots
 Vendor/mpv/          libmpv build output, ignored by git
 ```
@@ -424,7 +427,7 @@ In-app timers can miss hitches that Instruments sees, so use `xcrun xctrace reco
 | 5 | Organization: favorites, albums, tags, smart albums, search, stacks | Favorites survive moving a library to a new drive | Done |
 | 6 | Video: AVFoundation, libmpv fallback, thumbnails, scrub previews | A format test set plays and shows thumbnails | Done |
 | 6a | Rotation | A photo turns from the keyboard, shows turned everywhere, and its file is untouched | Done |
-| 7a | Release pipeline | A version tag on main that passed CI becomes a signed release | Done, first real tag untested |
+| 7a | Release pipeline | A version tag on main that passed CI becomes a signed release | Done |
 | 7b | Polish: Settings, welcome, help, screenshots, playback controls, scroll to top | Ready for daily use | Done |
 | 8 | Duplicates: near-duplicate detection, similar-scene stacks | Similar scenes collapse into one browsable tile | Done |
 | 9 | Cloud backup: JSON export keyed by hash, then encrypted originals | Favorites can be restored after losing a drive | |
@@ -471,7 +474,8 @@ This can't show a real USB failure's timing, the drive's own behavior when power
 - Scene analysis throughput and grouping time on the T7 library.
 - The shortcut table against Photos and Finder, and on non-US layouts.
 - A real refusal of removable-volume access, and a real `didRenameVolume`.
-- The first tag release, signing the 13 dylibs with the real certificate, and whether a removable-volume grant survives two releases.
+- Updating from one release to the next with Sparkle: the installer, whether macOS asks to let Photon modify apps or warns again, and the relaunch.
+- Whether a removable-volume grant survives two releases.
 
 ## Distribution
 
@@ -487,9 +491,12 @@ git tag v0.2 && git push origin v0.2
 2. It's stored as the secrets `PHOTON_SIGNING_CERTIFICATE_P12` (base64) and `PHOTON_SIGNING_CERTIFICATE_PASSWORD`. Without them the job fails rather than signing ad hoc. Ad-hoc signing loses permissions on every build.
 3. `scripts/release/import-signing-certificate.sh` puts it in a job keychain, which must be in the search list for `codesign` to find it.
 4. `scripts/release/build-dmg.sh` builds universal, signs nested code inside out and then the app with the certificate's SHA-1, checks the designated requirement names the certificate rather than a `cdhash`, and packs it in a DMG. The DMG stays unsigned, because Gatekeeper refuses to open a signed disk image that isn't notarized. It runs the same on a Mac.
-5. The workflow publishes a GitHub Release with the DMG and its SHA-256.
+5. `scripts/release/make-appcast.sh` signs the DMG with the update key and writes `appcast.xml`, the update feed.
+6. The workflow publishes a GitHub Release with the DMG, its SHA-256 and the feed.
 
-`.github/workflows/release-check.yml` runs the same build with a throwaway certificate on PRs that touch it.
+`.github/workflows/release-check.yml` runs the same build with a throwaway certificate and update key on PRs that touch it.
+
+**Updates.** Sparkle reads `appcast.xml` from the latest GitHub release, so each release must carry one, and a release marked as a pre-release isn't offered. An update installs only if its signature matches the `SUPublicEDKey` of the installed copy. `scripts/release/make-update-key.sh <dir>` makes the key once: the public half goes in `Config/Info.plist`, the private half in the secret `PHOTON_UPDATE_KEY`. The release fails without them, or if they don't match. Never replace the key: installed copies would refuse every later update. Sparkle orders versions by `CFBundleVersion`. `UpdatePolicy` keeps updates out of development launches and of builds not made by `build-dmg.sh`. Photon must have been moved to Applications by the user, because Sparkle can't replace an app that macOS runs from a read-only copy.
 
 **Versions:** `CFBundleShortVersionString` is `MARKETING_VERSION`, changed by hand. `CFBundleVersion` is the commit count on main, so never rewrite main's history.
 

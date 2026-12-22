@@ -69,6 +69,14 @@ jobs:
           sw_vers
           xcodebuild -version
 
+      # Before the long build. A key that doesn't match the app's would make an update nobody can install.
+      - name: Check the update key
+        env:
+          PHOTON_UPDATE_KEY: ${{ secrets.PHOTON_UPDATE_KEY }}
+        run: >
+          swift scripts/release/update-key.swift check
+          "$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' Config/Info.plist)"
+
       # The fallback engine for MKV, WebM, AVI and the rest. build-dmg.sh refuses to build without it.
       - name: Get libmpv
         uses: ./.github/actions/libmpv
@@ -105,11 +113,16 @@ jobs:
           VERSION: ${{ steps.dmg.outputs.version }}
           DMG: ${{ steps.dmg.outputs.dmg }}
           IDENTITY: ${{ steps.signing.outputs.identity }}
+          BUILD_NUMBER: ${{ steps.build.outputs.number }}
+          PHOTON_UPDATE_KEY: ${{ secrets.PHOTON_UPDATE_KEY }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::notice::$TAG is already released, so nothing was published."
             exit 0
           fi
+          CHANGES="$RUNNER_TEMP/changes.md"
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG" -f target_commitish="$COMMIT" --jq .body > "$CHANGES"
           NOTES="$RUNNER_TEMP/notes.md"
           {
             echo "Built from ${COMMIT:0:7}, for macOS 26 or later, on Apple silicon and Intel Macs."
@@ -118,10 +131,20 @@ jobs:
             echo
             echo "Signed with the certificate whose SHA-1 fingerprint is \`$IDENTITY\`. The DMG's SHA-256 is in the \`.sha256\` file."
             echo
-            gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-              -f tag_name="$TAG" -f target_commitish="$COMMIT" --jq .body
+            cat "$CHANGES"
           } > "$NOTES"
-          gh release create "$TAG" "$DMG" "$DMG.sha256" \
+          # Installed copies read the feed from the latest release, so it's published with the DMG.
+          RELEASES="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases"
+          APPCAST="$RUNNER_TEMP/appcast.xml"
+          scripts/release/make-appcast.sh \
+            --dmg "$DMG" \
+            --url "$RELEASES/download/$TAG/$(basename "$DMG")" \
+            --version "$VERSION" \
+            --build-number "$BUILD_NUMBER" \
+            --page "$RELEASES/tag/$TAG" \
+            --notes "$CHANGES" \
+            --output "$APPCAST"
+          gh release create "$TAG" "$DMG" "$DMG.sha256" "$APPCAST" \
             --verify-tag \
             --title "Photon $VERSION" \
             --notes-file "$NOTES"
