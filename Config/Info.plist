@@ -4,11 +4,11 @@
 <dict>
 	<key>SUFeedURL</key>
 	<string>https://github.com/gbrzeczek/photon/releases/latest/download/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string></string>
-	<key>SUVerifyUpdateBeforeExtraction</key>
-	<true/>
 	<key>SUPromptUserOnFirstLaunch</key>
+	<true/>
+	<key>SUPublicEDKey</key>
+	<string>X0ys3yHlgEOKdT2uO5XrntuJDwfpbSL6I2yW4vtqQBA=</string>
+	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
 </dict>
 </plist>
