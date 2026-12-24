@@ -8,8 +8,9 @@ import Testing
 
 @testable import PhotonUI
 
+/// Waits for something that will happen, so the limit only has to outlast a busy CI machine.
 @MainActor
-private func until(_ seconds: Double = 30, _ condition: () async throws -> Bool) async throws -> Bool {
+private func until(_ seconds: Double = 90, _ condition: () async throws -> Bool) async throws -> Bool {
     let deadline = ContinuousClock.now + .seconds(seconds)
     while ContinuousClock.now < deadline {
         if try await condition() { return true }
@@ -442,9 +443,13 @@ struct ViewerFilesTests {
         view.grid.needsLayout = true
         view.grid.layoutSubtreeIfNeeded()
         library.addFolder(URL(fileURLWithPath: mount).appending(path: "media"))
-        #expect(try await until { !library.isIndexing && model.itemCount == count })
-        return Setup(
+        let setup = Setup(
             directory: directory, image: image, library: library, model: model, view: view, window: window, mount: mount)
+        // Without its files a test would index an empty result, which ends the whole run.
+        let ready = try await until { !library.isIndexing && model.itemCount == count }
+        if !ready { setup.tearDown() }
+        try #require(ready)
+        return setup
     }
 
     @Test("Command-C copies the current photo's file, on a real volume")

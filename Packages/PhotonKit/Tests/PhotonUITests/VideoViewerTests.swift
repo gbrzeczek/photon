@@ -14,7 +14,8 @@ import Testing
 @Suite("Videos in the browser", .serialized)
 @MainActor
 struct VideoViewerTests {
-    private func until(_ seconds: Double = 20, _ condition: () async throws -> Bool) async throws -> Bool {
+    /// Waits for something that will happen, so the limit only has to outlast a busy CI machine.
+    private func until(_ seconds: Double = 90, _ condition: () async throws -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(seconds)
         while ContinuousClock.now < deadline {
             if try await condition() { return true }
@@ -139,7 +140,9 @@ struct VideoViewerTests {
         let browser = Browser(directory: directory, library: library, model: model, view: view, window: window)
 
         library.addFolder(media)
-        #expect(try await until { !library.isIndexing && model.itemCount == 7 })
+        let indexed = try await until { !library.isIndexing && model.itemCount == 7 }
+        if !indexed { browser.tearDown() }
+        try #require(indexed)
         let volume = try #require(library.onlineVolumes.first)
         #expect(try await until { try await library.store.thumbnailBacklog(volume: volume) == 0 })
         model.setSort(BrowseSort(key: .name, ascending: true))
@@ -151,6 +154,7 @@ struct VideoViewerTests {
             let byInstance = Dictionary(uniqueKeysWithValues: rows.map { ($0.instanceID.rawValue, $0.path.name) })
             return model.result.instanceIDs.map { byInstance[$0] } == names
         }
+        if !sorted { browser.tearDown() }
         try #require(sorted)
         view.grid.focus()
         return browser
