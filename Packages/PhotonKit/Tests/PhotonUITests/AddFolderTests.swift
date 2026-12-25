@@ -69,6 +69,13 @@ struct AddFolderTests {
         #expect(library.folders.first?.isRoot == true)
         #expect(library.onlineVolumes.count == 1)
 
+        // Adding a hidden folder again shows it.
+        let added = try #require(model.scope)
+        await library.setFolder(added, hidden: true)
+        library.addFolder(URL(fileURLWithPath: mount).appending(path: "media"))
+        #expect(try await until { !library.isIndexing && !library.isHidden(added) })
+        #expect(library.lastError == nil)
+
         // The background stage ends with nothing left to do.
         let volume = try #require(library.onlineVolumes.first)
         #expect(try await until { try await library.store.thumbnailBacklog(volume: volume) == 0 })

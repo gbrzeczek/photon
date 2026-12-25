@@ -73,4 +73,20 @@ struct FolderTreeTests {
         #expect(children.map(\.isHidden) == [false, true, false])
         #expect(children[1].children?.map(\.isHidden) == [true])
     }
+
+    @Test("A hidden drive leaves the tree with every root on it, or stays marked when hidden folders show")
+    func hiddenRoot() {
+        let other = VolumeID(rawValue: 2)
+        let folders = [
+            folder("", root: true), folder("Photos"), folder("Photos", root: true), folder("Photos/2020"),
+            BrowseFolder(volume: other, path: "", isRoot: true),
+        ]
+        let hidden: Set = [BrowseScope(volume: volume, path: "")]
+        let tree = FolderTree.build(folders, hidden: hidden) { _ in "Volume" }
+        #expect(tree.map(\.scope.volume) == [other])
+
+        let shown = FolderTree.build(folders, hidden: hidden, showsHidden: true) { _ in "Volume" }
+        #expect(shown.map(\.isHidden) == [true, true, false])
+        #expect(shown[1].children?.map(\.isHidden) == [true])
+    }
 }

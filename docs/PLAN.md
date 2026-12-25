@@ -120,7 +120,7 @@ Rules:
 | Show in Finder, Eject | Disabled |
 | Thumbnails and indexing | Stop with nothing marked failed, and resume after a reconnect |
 | Rename, Move to Trash | Disabled, as on read-only volumes. See [File operations](#file-operations) |
-| Hide Folder | As usual. Only the library changes |
+| Hide Folder, Hide Drive | As usual. Only the library changes |
 
 **Read-only volumes** behave as online, with Read Only in the status bar.
 
@@ -225,7 +225,7 @@ Rename and Move to Trash are the only changes Photon makes to users' files, both
 
 ### Hidden folders
 
-Hide Folder, in a sidebar folder's context menu, takes the folder and everything below it out of every source: the tree, All Items, Favorites, albums, tags, smart albums and search. A library root can't be hidden. Only the library changes, so it works offline and on read-only volumes, and the files stay indexed, so showing them again is instant. View › Show Hidden Folders (Cmd-Shift-Period, kept in Settings) shows them, dimmed in the tree with a crossed-out eye. Hiding the folder showing goes up to the nearest folder that shows.
+Hide Folder, in a sidebar folder's context menu, takes the folder and everything below it out of every source: the tree, All Items, Favorites, albums, tags, smart albums and search. A library root can be hidden too, and at the top of a volume the command is Hide Drive. Adding a hidden folder again shows it. Only the library changes, so it works offline and on read-only volumes, and the files stay indexed, so showing them again is instant. View › Show Hidden Folders (Cmd-Shift-Period, kept in Settings) shows them, dimmed in the tree with a crossed-out eye. Hiding the folder showing goes up to the nearest folder that shows, or to All Items if there is none.
 
 ### Live Photos
 

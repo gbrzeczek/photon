@@ -153,6 +153,13 @@ public final class LibraryIndexer: Sendable {
         return try await index(mount: mount, roots: [relativePath], progress: progress)
     }
 
+    /// Where a path is in the library. Nil if its volume isn't in it yet.
+    public func scope(of path: String) async throws -> BrowseScope? {
+        let (mount, relativePath) = try await onIOThread { try MountedVolume.containing(path: path) }
+        return try await store.allVolumes().first { $0.uuid == mount.uuid }
+            .map { BrowseScope(volume: $0.id, path: relativePath) }
+    }
+
     /// Rescans every root stored for this mount's volume.
     public func rescan(
         mount: MountedVolume, progress: (@Sendable (IndexProgress) -> Void)? = nil

@@ -31,10 +31,13 @@ enum FolderTree {
                 groups[groups.count - 1].members.append(folder)
             }
         }
-        return groups.map { root, members in
+        return groups.compactMap { root, members in
+            let scope = BrowseScope(volume: root.volume, path: root.path)
+            let isRootHidden = hidden.contains { $0.contains(scope) }
+            if isRootHidden, !showsHidden { return nil }
             var byParent: [String: [BrowseFolder]] = [:]
             // Members come in path order, so a parent comes before what's inside it.
-            var hiddenPaths = Set<String>()
+            var hiddenPaths: Set<String> = isRootHidden ? [root.path] : []
             for folder in members {
                 let parent = folder.path.lastIndex(of: "/").map { String(folder.path[..<$0]) } ?? ""
                 if hidden.contains(BrowseScope(volume: folder.volume, path: folder.path))
@@ -48,9 +51,10 @@ enum FolderTree {
                 byParent[parent, default: []].append(folder)
             }
             return FolderNode(
-                scope: BrowseScope(volume: root.volume, path: root.path),
+                scope: scope,
                 name: root.path.split(separator: "/").last.map(String.init) ?? rootName(root),
-                children: nodes(under: root.path, byParent: byParent, hidden: hiddenPaths), isRoot: true)
+                children: nodes(under: root.path, byParent: byParent, hidden: hiddenPaths), isRoot: true,
+                isHidden: isRootHidden)
         }
     }
 

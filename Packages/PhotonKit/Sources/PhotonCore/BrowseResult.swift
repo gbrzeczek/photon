@@ -10,6 +10,11 @@ public struct BrowseScope: Hashable, Sendable {
         self.path = path
     }
 
+    /// Whether `other` is this folder or inside it.
+    public func contains(_ other: BrowseScope) -> Bool {
+        volume == other.volume && (path.isEmpty || other.path == path || other.path.hasPrefix(path + "/"))
+    }
+
     /// The folder above this one, staying inside `root`.
     public func parent(within root: String) -> BrowseScope? {
         guard path != root, !path.isEmpty else { return nil }

@@ -41,9 +41,8 @@ extension LibraryStore {
     }
 
     /// Hides a folder and everything below it from every source, or shows it again. Only the library
-    /// changes, so this works offline and on read-only volumes. A volume's root can't be hidden.
+    /// changes, so this works offline and on read-only volumes.
     public func setFolder(_ scope: BrowseScope, hidden: Bool) async throws {
-        guard !scope.path.isEmpty else { return }
         try await pool.write { db in
             if hidden {
                 try db.execute(

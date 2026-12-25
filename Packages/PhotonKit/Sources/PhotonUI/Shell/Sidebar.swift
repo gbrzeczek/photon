@@ -100,13 +100,13 @@ struct LibrarySidebar: View {
             .foregroundStyle(isOnline(node) && !node.isHidden ? .primary : .secondary)
             .help(tooltip(node))
             .contextMenu {
-                if !node.isRoot {
-                    let isHidden = library.hiddenFolders.contains(node.scope)
-                    Button(isHidden ? "Show Folder" : "Hide Folder") {
-                        model.setFolder(node.scope, hidden: !isHidden)
-                    }
-                    .disabled(!isHidden && node.isHidden)
+                // Always here, so a disconnected drive has a menu too.
+                let isHidden = library.hiddenFolders.contains(node.scope)
+                let noun = node.scope.path.isEmpty ? "Drive" : "Folder"
+                Button(isHidden ? "Show \(noun)" : "Hide \(noun)") {
+                    model.setFolder(node.scope, hidden: !isHidden)
                 }
+                .disabled(!isHidden && node.isHidden)
                 if canEject(node) { Button(ejectTitle(node)) { library.eject(node.scope.volume) } }
             }
         guard let children = node.children, !children.isEmpty else { return AnyView(label) }
@@ -146,8 +146,9 @@ struct LibrarySidebar: View {
     }
 
     private func icon(_ node: FolderNode) -> String {
-        if !isOnline(node) { return "externaldrive.badge.xmark" }
-        return node.isHidden ? "eye.slash" : "folder"
+        // Hidden first, because an offline folder is dimmed the same way.
+        if node.isHidden { return "eye.slash" }
+        return isOnline(node) ? "folder" : "externaldrive.badge.xmark"
     }
 
     private func isOnline(_ node: FolderNode) -> Bool { library.onlineVolumes.contains(node.scope.volume) }

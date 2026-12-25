@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import PhotonCore
+import SwiftUI
 import Testing
 
 @testable import PhotonUI
@@ -50,6 +52,65 @@ struct SidebarTreeTests {
         model.setFolder(sub, hidden: false)
         try await waitUntil { model.itemCount == 10 }
         #expect(try await browser.library.store.hiddenFolders().isEmpty)
+    }
+
+    @Test("Hiding a library root leaves for All Items, and the browser doesn't open it again by itself")
+    func hideRoot() async throws {
+        let browser = try await BrowserFixture(count: 10)
+        defer { browser.tearDown() }
+        let model = browser.model
+        #expect(model.itemCount == 10)
+
+        model.setFolder(browser.scope, hidden: true)
+        try await waitUntil { model.source == .allItems && model.itemCount == 0 && !model.isLoading }
+        await browser.waitForResult { model.open(.favorites) }
+        await browser.waitForResult { model.openFirstFolder() }
+        #expect(model.source == .allItems)
+
+        model.setFolder(browser.scope, hidden: false)
+        try await waitUntil { model.itemCount == 10 }
+        await browser.waitForResult { model.openFirstFolder() }
+        #expect(model.scope == browser.scope)
+    }
+
+    @Test("A disconnected root and the folders in it can be hidden from the sidebar's context menu")
+    func offlineMenus() async throws {
+        let browser = try await BrowserFixture(count: 1)
+        defer { browser.tearDown() }
+        #expect(browser.library.onlineVolumes.isEmpty)
+        browser.library.setFolder(browser.scope, expanded: true)
+        let view = NSHostingView(
+            rootView: LibrarySidebar(library: browser.library, model: browser.model) { _ in }
+                .frame(width: 240, height: 500))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 240, height: 500), styleMask: [.titled], backing: .buffered,
+            defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+
+        // The root and the folder in it are the last two rows, and the only ones with this menu.
+        try await waitUntil {
+            view.layoutSubtreeIfNeeded()
+            guard let outline = outline(in: view) else { return false }
+            return (0..<outline.numberOfRows).suffix(2).map { menuTitles(outline, row: $0, window: window) }
+                == [["Hide Folder"], ["Hide Folder"]]
+        }
+    }
+
+    private func outline(in view: NSView) -> NSOutlineView? {
+        (view as? NSOutlineView) ?? view.subviews.lazy.compactMap { outline(in: $0) }.first
+    }
+
+    /// What a right click on a row offers.
+    private func menuTitles(_ outline: NSOutlineView, row: Int, window: NSWindow) -> [String] {
+        let point = outline.convert(CGPoint(x: 100, y: outline.rect(ofRow: row).midY), to: nil)
+        let event = NSEvent.mouseEvent(
+            with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        guard let menu = outline.menu(for: event) else { return [] }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        return menu.items.map(\.title)
     }
 
     @Test("Photos only and videos only filter what's showing, and come back to both")

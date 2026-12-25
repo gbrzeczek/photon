@@ -289,6 +289,11 @@ public final class BrowserLibrary {
         volumes.first { $0.volume.id == volume }?.volume.name ?? "Volume"
     }
 
+    /// A folder's own name, or the volume's at its root.
+    func name(of scope: BrowseScope) -> String {
+        scope.path.split(separator: "/").last.map(String.init) ?? name(of: scope.volume)
+    }
+
     private func refresh() async {
         do {
             // Assigned only when they differ, because each assignment rebuilds the sidebar.
@@ -342,7 +347,7 @@ public final class BrowserLibrary {
 
     /// Hides a folder, with everything below it, or shows it again. Shown at once, and saved behind it.
     public func setFolder(_ scope: BrowseScope, hidden: Bool) async {
-        guard !scope.path.isEmpty, hidden != hiddenFolders.contains(scope) else { return }
+        guard hidden != hiddenFolders.contains(scope) else { return }
         if hidden { hiddenFolders.insert(scope) } else { hiddenFolders.remove(scope) }
         let store = store
         await writeFolders { try? await store.setFolder(scope, hidden: hidden) }.value
@@ -350,7 +355,7 @@ public final class BrowserLibrary {
 
     /// Whether `scope` is hidden, or inside a hidden folder.
     public func isHidden(_ scope: BrowseScope) -> Bool {
-        hiddenFolders.contains { $0.volume == scope.volume && (scope.path == $0.path || scope.path.hasPrefix($0.path + "/")) }
+        hiddenFolders.contains { $0.contains(scope) }
     }
 
     /// Photon renamed or trashed files. The sidebar may have lost a folder.
@@ -400,6 +405,9 @@ public final class BrowserLibrary {
             // One run at a time on a volume. Pending work is stored, so the next run picks it up.
             for task in rescanTasks.values { task.cancel() }
             for task in rescanTasks.values { await task.value }
+            // Adding a folder that was hidden shows it again. One inside a hidden folder stays hidden with it.
+            let scope = try? await indexer.scope(of: folder.path)
+            if let scope { await setFolder(scope, hidden: false) }
             do {
                 // At most one update per directory or batch, so the hop to the main actor is bounded.
                 let report = try await indexer.index(path: folder.path) { progress in
@@ -410,6 +418,9 @@ public final class BrowserLibrary {
                 await refresh()
                 refreshVolumes()
                 onContentChanged?()
+                if let scope, isHidden(scope) {
+                    onNotice?("“\(name(of: scope))” is in a hidden folder. View › Show Hidden Folders shows it.")
+                }
                 if let volume = report.volumeID { startThumbnails(volume) }
             } catch {
                 activity = ""
