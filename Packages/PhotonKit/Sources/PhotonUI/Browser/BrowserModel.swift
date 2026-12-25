@@ -37,6 +37,8 @@ struct RestoredPlace: Sendable {
 protocol BrowserContent: AnyObject {
     /// The tile to keep in place when the rows change.
     func captureAnchor() -> ViewAnchor?
+    /// Scrolled all the way up.
+    var isAtTop: Bool { get }
     func resultDidChange(_ result: BrowseResult, anchor: ViewAnchor?, rows: AspectRows?, prefix: [Double])
     func selectionDidChange()
     /// Brings the current item on screen, without moving more than needed.
@@ -126,6 +128,10 @@ public final class BrowserModel {
     @ObservationIgnored private var pendingInstall: (() -> Void)?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+    /// The rows showing are in the order they loaded in, and the sort is still to come.
+    @ObservationIgnored private(set) var isOrderHeld = false
+    /// A sorted query hasn't landed yet, so the rows showing aren't an order to hold.
+    @ObservationIgnored private var awaitsSort = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// The source an `open` is looking up a session for, and which open is the latest. Indexing asks for
     /// the first folder with every progress report, and only the latest open may land.
@@ -157,6 +163,10 @@ public final class BrowserModel {
         layoutMode = settings.keepsAspectRatio ? .aspect : .square
         pages = RowPageCache(store: library.store)
         library.onContentChanged = { [weak self] in self?.contentChanged() }
+        library.onFilesSettled = { [weak self] in
+            // A query still running may be about to land a held order.
+            if let self, self.isOrderHeld || self.isLoading { self.contentChanged() }
+        }
         library.onVolumesChanged = { [weak self] in self?.volumesChanged() }
         library.onNotice = { [weak self] in self?.setNotice($0) }
         library.loader.setFinishedHandler { [weak self] in
@@ -288,8 +298,15 @@ public final class BrowserModel {
 
     /// Runs the query and the layout pass off the main thread, then installs them together, keeping
     /// the anchor where it is. Nothing main-thread here grows with the library.
-    func reload(keepPosition: Bool, restoring place: RestoredPlace? = nil) {
+    ///
+    /// - Parameter holdsOrder: For changes the user didn't ask to see sorted. While files are being read,
+    ///   the rows showing stay in their order and new ones go last, and the sort waits for the end.
+    func reload(keepPosition: Bool, holdsOrder: Bool = false, restoring place: RestoredPlace? = nil) {
         guard let source else { return }
+        let holds = holdsOrder && library.isReadingFiles && !awaitsSort
+        // Someone at the top while photos load wants the top, not the tile that happened to be there.
+        let keepsTop = holdsOrder && (holds || isOrderHeld)
+        if !holds { awaitsSort = true }
         generation += 1
         let generation = generation
         reloadTask?.cancel()
@@ -298,6 +315,7 @@ public final class BrowserModel {
         let store = library.store
         let sort = sort
         let base = keepPosition ? result : BrowseResult.empty
+        let held = holds ? result : nil
         let baseRows = keepPosition ? selection.rows : IndexSet()
         let baseVersion = selection.version
         let mode = layoutMode
@@ -311,7 +329,8 @@ public final class BrowserModel {
         reloadTask = Task.detached(priority: .userInitiated) { [weak self] in
             let interval = Self.signposter.beginInterval("Query")
             defer { Self.signposter.endInterval("Query", interval) }
-            guard let result = try? await store.browse(source, sort: sort, options: options), !Task.isCancelled
+            guard let result = try? await store.browse(source, sort: sort, options: options, holding: held),
+                !Task.isCancelled
             else { return }
             let prefix = TileLayout.prefixSums(result.aspects)
             let rows: AspectRows? = mode == .aspect && width > 1
@@ -325,13 +344,15 @@ public final class BrowserModel {
             found?.currentRow = place?.current.flatMap { result.row(of: $0) }
             await self?.install(
                 result, generation: generation, prefix: prefix, rows: rows, map: map, selected: selected,
-                selectionVersion: baseVersion, place: found, keepPosition: keepPosition)
+                selectionVersion: baseVersion, place: found, keepPosition: keepPosition, holds: holds,
+                keepsTop: keepsTop)
         }
     }
 
     private func install(
         _ next: BrowseResult, generation: Int, prefix: [Double], rows: AspectRows?, map: [Int32],
-        selected: IndexSet, selectionVersion: Int, place: RestoredPlace?, keepPosition: Bool
+        selected: IndexSet, selectionVersion: Int, place: RestoredPlace?, keepPosition: Bool,
+        holds: Bool, keepsTop: Bool
     ) {
         guard generation == self.generation else { return }
         guard hasLaidOutContent else {
@@ -340,7 +361,8 @@ public final class BrowserModel {
             pendingInstall = { [weak self] in
                 self?.install(
                     next, generation: generation, prefix: prefix, rows: rows, map: map, selected: selected,
-                    selectionVersion: selectionVersion, place: place, keepPosition: keepPosition)
+                    selectionVersion: selectionVersion, place: place, keepPosition: keepPosition, holds: holds,
+                    keepsTop: keepsTop)
             }
             return
         }
@@ -349,6 +371,8 @@ public final class BrowserModel {
 
         // The current view position, captured last, in terms of the old rows.
         var anchor = keepPosition ? active?.captureAnchor() : nil
+        // Once sorted, a current item on screen is still worth following.
+        if keepsTop, active?.isAtTop == true, holds || anchor?.row != selection.currentRow { anchor = nil }
         if let row = anchor?.row { anchor?.row = Self.survivor(of: row, map: map) ?? 0 }
 
         var nextSelected = selected
@@ -369,6 +393,8 @@ public final class BrowserModel {
             anchor = ViewAnchor(row: row, screenY: CGFloat(place?.anchorPosition ?? 0.25) * height)
         }
 
+        isOrderHeld = holds
+        awaitsSort = false
         result = next
         itemCount = next.count
         pages.reset(next)
@@ -412,7 +438,7 @@ public final class BrowserModel {
             if wait > .zero { try? await Task.sleep(for: wait) }
             pendingContentReload = nil
             lastContentReload = .now
-            reload(keepPosition: true)
+            reload(keepPosition: true, holdsOrder: true)
         }
     }
 
@@ -424,7 +450,7 @@ public final class BrowserModel {
             return
         }
         // A source spanning volumes prefers files on online ones, so its rows may now come from another.
-        if source.folder == nil { reload(keepPosition: true) }
+        if source.folder == nil { reload(keepPosition: true, holdsOrder: true) }
         active?.retryThumbnails()
         viewer?.volumesDidChange()
     }

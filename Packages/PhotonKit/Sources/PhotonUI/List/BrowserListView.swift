@@ -263,6 +263,8 @@ final class BrowserListView: NSView, BrowserContent, NSTableViewDataSource, NSTa
 
     // MARK: BrowserContent
 
+    var isAtTop: Bool { table.visibleRect.minY <= 1 }
+
     func captureAnchor() -> ViewAnchor? {
         guard result.count > 0 else { return nil }
         let visible = table.visibleRect

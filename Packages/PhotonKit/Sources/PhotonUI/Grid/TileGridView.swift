@@ -596,6 +596,8 @@ final class TileGridView: NSView, BrowserContent {
 
     // MARK: BrowserContent
 
+    var isAtTop: Bool { viewportTop <= 1 }
+
     func captureAnchor() -> ViewAnchor? {
         guard result.count > 0 else { return nil }
         let top = viewportTop

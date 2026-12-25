@@ -58,6 +58,26 @@ struct BrowseTests {
         #expect(try await names(result, library) == ["early.jpg", "undated.jpg", "late.jpg"])
     }
 
+    @Test("A held order survives dates arriving, and new files go last as they were added")
+    func heldOrder() async throws {
+        let library = try await TestLibrary()
+        let a = try await library.add("a.jpg", modified: 1_000_000_000)
+        try await library.add("b.jpg", modified: 2_000_000_000)
+        let first = try await library.store.browse(scope(library), sort: .default)
+        #expect(try await names(first, library) == ["b.jpg", "a.jpg"])
+
+        // Reading "a" finds a later date than its file's.
+        try await library.index(a, hash: TestLibrary.hash(1), metadata: metadata(ms: 5_000))
+        try await library.addIndexed("z.jpg", hash: TestLibrary.hash(3), metadata: metadata(ms: 1_500))
+        try await library.addIndexed("c.jpg", hash: TestLibrary.hash(4), metadata: metadata(ms: 9_000))
+        for sort in [BrowseSort.default, BrowseSort(key: .name, ascending: true)] {
+            let held = try await library.store.browse(.folder(scope(library)), sort: sort, holding: first)
+            #expect(try await names(held, library) == ["b.jpg", "a.jpg", "z.jpg", "c.jpg"])
+        }
+        let sorted = try await library.store.browse(scope(library), sort: .default)
+        #expect(try await names(sorted, library) == ["c.jpg", "a.jpg", "b.jpg", "z.jpg"])
+    }
+
     @Test("Sizes and types sort, and files without a duration go last both ways")
     func otherSorts() async throws {
         let library = try await TestLibrary()

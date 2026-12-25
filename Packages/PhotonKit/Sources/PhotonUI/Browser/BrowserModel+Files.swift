@@ -138,7 +138,7 @@ extension BrowserModel {
     private func filesDidChange() async {
         organizationVersion += 1
         await library.filesDidChange()
-        reload(keepPosition: true)
+        reload(keepPosition: true, holdsOrder: true)
         if isViewerOpen, let row = viewerRow { viewerDidSettle(row: row) }
     }
 }
