@@ -155,7 +155,7 @@ public final class ThumbnailLoader: @unchecked Sendable {
             guard isWanted(request) else { continue }
             let stored = locations[request.asset] ?? []
             var bestTier: ThumbnailTier?
-            var lost: [ThumbnailTier] = []
+            var lost: [ThumbnailLocation] = []
             for tier in ThumbnailMemoryCache.fallbacks(for: request.wanted) {
                 guard let location = stored.first(where: { $0.tier == tier }) else { continue }
                 if let found = cache.thumbnail(asset: request.asset, tier: tier) {
@@ -167,7 +167,7 @@ public final class ThumbnailLoader: @unchecked Sendable {
                     deliver(decoded, for: request)
                 } else {
                     // The bytes are gone, or damaged. The row is forgotten below, so it gets made again.
-                    lost.append(tier)
+                    lost.append(location)
                     continue
                 }
                 bestTier = tier
@@ -179,7 +179,13 @@ public final class ThumbnailLoader: @unchecked Sendable {
                 // Generating only once the rows are gone, or the generator would find them and make nothing.
                 let store = store
                 Task.detached { [self] in
-                    for tier in lost { try? await store.dropThumbnail(asset: request.asset, tier: tier) }
+                    var moved = false
+                    for location in lost {
+                        let dropped = try? await store.dropThumbnail(asset: request.asset, at: location)
+                        if dropped == false { moved = true }
+                    }
+                    // Compaction deleted the old pack between the lookup and the read. The copy is there.
+                    if moved { reload(request) }
                     if generates { startGenerating(request) }
                 }
             } else if generates {
@@ -215,7 +221,7 @@ public final class ThumbnailLoader: @unchecked Sendable {
         guard generating[request.asset] == nil, wanted[request.asset] == request else { return }
         generating[request.asset] = Task.detached(priority: .userInitiated) { [self] in
             try? await generator.generate(
-                asset: request.asset, instance: request.instance, priority: request.priority
+                asset: request.asset, instance: request.instance, wanted: request.wanted, priority: request.priority
             ) { [self] in reload(request) }
             generationEnded(request)
         }

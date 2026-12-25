@@ -64,6 +64,43 @@ struct OffscreenRenderTests {
     }
 
     @Test(
+        "Render the storage settings in both appearances, with drives open",
+        .enabled(if: environment["PHOTON_RENDER_LIBRARY"] != nil))
+    func renderStorage() async throws {
+        _ = NSApplication.shared
+        let library = URL(fileURLWithPath: try #require(Self.environment["PHOTON_RENDER_LIBRARY"]))
+        let output = URL(fileURLWithPath: try #require(Self.environment["PHOTON_RENDER_OUT"]))
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let handle = try await Task.detached { try BrowserLibrary.open(url: library) }.value
+        let browserLibrary = BrowserLibrary(handle)
+        defer { browserLibrary.loader.stop() }
+        await browserLibrary.start()
+        let settings = AppSettings(defaults: nil)
+        settings.browser = BrowserModel(library: browserLibrary, settings: settings)
+        let volumes = try #require(await browserLibrary.storageReport()).usage.volumes
+        let expanded = Set(volumes.map(\.scope) + volumes.flatMap { $0.children.prefix(1).map(\.scope) })
+        for dark in [false, true] {
+            let size = CGSize(width: 500, height: 900)
+            let view = NSHostingView(
+                rootView: StorageSettings(settings: settings, expanded: expanded).frame(width: size.width, height: size.height))
+            let window = NSWindow(
+                contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            window.contentView = view
+            for _ in 0..<20 {
+                view.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let data = try #require(bitmap.representation(using: .png, properties: [:]))
+            try data.write(to: output.appending(path: dark ? "storage-dark.png" : "storage-light.png"))
+            window.close()
+        }
+    }
+
+    @Test(
         "Render the grid in both appearances and layouts",
         .enabled(if: environment["PHOTON_RENDER_LIBRARY"] != nil))
     func render() async throws {

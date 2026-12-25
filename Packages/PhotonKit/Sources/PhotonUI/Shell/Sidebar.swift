@@ -108,6 +108,13 @@ struct LibrarySidebar: View {
                 }
                 .disabled(!isHidden && node.isHidden)
                 if canEject(node) { Button(ejectTitle(node)) { library.eject(node.scope.volume) } }
+                if node.isRoot {
+                    Divider()
+                    Button("Remove \(noun) from Library…", role: .destructive) {
+                        Task { await model.confirmRemoveFromLibrary(node.scope) }
+                    }
+                    .disabled(library.isIndexing)
+                }
             }
         guard let children = node.children, !children.isEmpty else { return AnyView(label) }
         let expanded = Binding(

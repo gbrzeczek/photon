@@ -38,6 +38,33 @@ extension BrowserModel {
         open(!library.isHidden(scope) && library.contains(.folder(scope)) ? .folder(scope) : .allItems)
     }
 
+    // MARK: Removing from the library
+
+    /// Asks, then takes a drive (an empty path) or an added folder out of the library. Returns whether
+    /// it did.
+    @discardableResult
+    func confirmRemoveFromLibrary(_ scope: BrowseScope) async -> Bool {
+        let detail = """
+            Its photos and videos leave Photon, along with their thumbnails. The files themselves aren't touched.
+
+            Favorites, albums, tags and rotations are remembered, and come back if you add it again.
+            """
+        guard NamePrompt.confirm(
+            "Remove “\(library.name(of: scope))” from the library?", message: detail, action: "Remove")
+        else { return false }
+        return await removeFromLibrary(scope)
+    }
+
+    func removeFromLibrary(_ scope: BrowseScope) async -> Bool {
+        guard await library.removeFromLibrary(scope) else { return false }
+        if let source, !library.contains(source) {
+            if library.folders.isEmpty { open(.allItems) } else { leaveVanishedFolder() }
+        } else {
+            reload(keepPosition: true)
+        }
+        return true
+    }
+
     // MARK: Rename
 
     /// Rename acts on one item: the viewer's photo, or else the current item.

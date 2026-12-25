@@ -73,7 +73,7 @@ struct SidebarTreeTests {
         #expect(model.scope == browser.scope)
     }
 
-    @Test("A disconnected root and the folders in it can be hidden from the sidebar's context menu")
+    @Test("A disconnected root and the folders in it can be hidden, and the root removed, from the sidebar's context menu")
     func offlineMenus() async throws {
         let browser = try await BrowserFixture(count: 1)
         defer { browser.tearDown() }
@@ -94,7 +94,7 @@ struct SidebarTreeTests {
             view.layoutSubtreeIfNeeded()
             guard let outline = outline(in: view) else { return false }
             return (0..<outline.numberOfRows).suffix(2).map { menuTitles(outline, row: $0, window: window) }
-                == [["Hide Folder"], ["Hide Folder"]]
+                == [["Hide Folder", "", "Remove Folder from Library…"], ["Hide Folder"]]
         }
     }
 

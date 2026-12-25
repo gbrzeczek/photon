@@ -120,7 +120,7 @@ Rules:
 | Show in Finder, Eject | Disabled |
 | Thumbnails and indexing | Stop with nothing marked failed, and resume after a reconnect |
 | Rename, Move to Trash | Disabled, as on read-only volumes. See [File operations](#file-operations) |
-| Hide Folder, Hide Drive | As usual. Only the library changes |
+| Hide, Remove from Library, Remove Thumbnails | As usual. Only the library changes. Removed thumbnails wait for the drive to be made again |
 
 **Read-only volumes** behave as online, with Read Only in the status bar.
 
@@ -148,11 +148,13 @@ Each volume has its own I/O scheduler, at a concurrency of 4, with priorities: v
 
 ### Thumbnails and memory
 
-- 320 and 800 px in append-only pack files on the internal disk. Bytes are written before their rows, so a crash only leaves unused bytes. Nothing compacts packs yet.
+- 320 and 800 px in append-only pack files on the internal disk. Bytes are written before their rows, so a crash only leaves unused bytes.
 - An embedded preview is a temporary tier, deleted once the full sizes exist.
 - Every tile shows the nearest available size at once, then upgrades. During fast scrolling, tiles show the dominant color and skip decoding.
 - Decoded thumbnails are IOSurfaces assigned to `CALayer.contents`. Assigning a `CGImage` cost the main thread up to 0.7 ms each. The main thread takes a bounded batch per frame.
-- The cache limit is set in Settings, 5–100 GB, 20 GB by default. Large packs are evicted whole, least recently used first, favorites last. Small thumbnails are kept for every asset.
+- The cache limit is set in Settings, 5–100 GB, 20 GB by default. Large packs are evicted whole, least recently used first, favorites last. Small thumbnails are kept for every asset, unless the user removes them.
+- An asset whose thumbnails were evicted or removed stays finished, so the background stage doesn't fill the space again. A tile that needs one makes it, if the original is large enough and online.
+- **Compaction.** Packs mix drives, so removing thumbnails frees nothing by itself. Packs with at least an eighth of their bytes unused have the rest copied to new packs, then are deleted. Copies and their rows are synced to disk first, because a disconnected drive's thumbnails can't be made again. It runs after the user removes something, and shortly after launch for what an earlier run didn't finish.
 - Video tiles show a frame from about a second in, at the nearest keyframe. A format no engine decodes is marked failed without a read.
 
 ### Grid and list
@@ -227,6 +229,22 @@ Rename and Move to Trash are the only changes Photon makes to users' files, both
 ### Hidden folders
 
 Hide Folder, in a sidebar folder's context menu, takes the folder and everything below it out of every source: the tree, All Items, Favorites, albums, tags, smart albums and search. A library root can be hidden too, and at the top of a volume the command is Hide Drive. Adding a hidden folder again shows it. Only the library changes, so it works offline and on read-only volumes, and the files stay indexed, so showing them again is instant. View › Show Hidden Folders (Cmd-Shift-Period, kept in Settings) shows them, dimmed in the tree with a crossed-out eye. Hiding the folder showing goes up to the nearest folder that shows, or to All Items if there is none.
+
+### Removing from the library
+
+Remove Drive from Library and Remove Folder from Library, in an added folder's context menu and in Settings → Storage, work connected or not, and ask first. No file changes.
+
+- An empty path is the whole drive. Removing the last added folder on a drive removes the drive too. Only added folders can be removed, because a rescan would find any other again. Those can be hidden.
+- Files that another added folder covers stay.
+- Assets with a favorite, album, tag or rotation stay without files or thumbnails, and reattach by hash if the drive is added again. View state and pairs go.
+- The volume's work stops first, and no volume connects meanwhile, or a connection under way could add the drive again.
+- Then packs are compacted, and the database is vacuumed if a fifth of it is unused. Removing 100k files takes about 2.5 seconds, off the main thread.
+
+### Storage
+
+Settings → Storage shows what thumbnails take in all, by drive and by folder, largest first, and the database's size. Large or all thumbnails can be removed for everything, a drive or a folder.
+
+A folder's size is what removing its thumbnails would free. A photo with copies in several places counts at the nearest folder holding them all, or under "On more than one drive", and its thumbnails go only when every copy is included.
 
 ### Live Photos
 
@@ -321,6 +339,8 @@ Mouse and trackpad add: pinch, wheel or Command-scroll to zoom, double click to 
 | General | Stack similar photos. Off, nothing is analyzed and scene stacks show every photo. Pairs still collapse | On |
 | General | Check for updates automatically. Only in a build that can update | Asked at first launch |
 | Storage | Thumbnail cache limit: 5, 10, 20, 50 or 100 GB | 20 GB |
+
+Storage also has the sizes and actions in [Storage](#storage).
 
 Settings live in user defaults. A launch with any `PHOTON_` variable uses the `app.photon.Photon.development` domain, so tests and measurements never touch the user's settings, and `PHOTON_RESET_SETTINGS` empties it. Package tests keep settings in memory.
 
@@ -456,7 +476,6 @@ This can't show a real USB failure's timing, the drive's own behavior when power
 - Accessibility pass and VoiceOver checks.
 - Favoriting an unhashed file doesn't hash it at once. A provisional asset whose only file goes before hashing loses its favorite.
 - Album manual order, and dragging items onto an album.
-- Pack compaction.
 - Rotating videos. Playing backward in the fallback.
 - Choosing which near-duplicate to keep, and removing the rest. It must compare full contents first, through `FileOperations`.
 - Face quality for choosing a scene's cover. Only aesthetics scores are used.

@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 public enum ThumbnailSizes {
     public static let small = 320
     public static let large = 800
+    /// A file only just larger than `small` gains nothing from a second copy, so it has no `large`.
+    static let minimumForLarge = small * 5 / 4
     /// JPEG quality. Thumbnails are viewed small, and every 1% of size adds up over a whole library.
     static let quality = 0.75
     /// Bytes read when looking for an embedded preview.
@@ -97,8 +99,7 @@ public enum Thumbnailer {
         if longEdge > ThumbnailSizes.small {
             guard let scaled = scale(image, toLongEdge: ThumbnailSizes.small) else { return nil }
             small = scaled
-            // A file only just larger than `small` gains nothing from a second copy.
-            if longEdge > ThumbnailSizes.small * 5 / 4, let large = encode(image, tier: .large) {
+            if longEdge > ThumbnailSizes.minimumForLarge, let large = encode(image, tier: .large) {
                 thumbnails.append(large)
             }
         }

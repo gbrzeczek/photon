@@ -49,8 +49,10 @@ public final class ThumbnailPackStore: Sendable {
 
     /// Reads one thumbnail. Blocks, for the decoding threads. Returns nil when its bytes are missing,
     /// so that the caller can make it again.
-    public func readBlocking(_ location: ThumbnailLocation) -> Data? {
-        usedPacks.withLock { _ = $0.insert(location.packID) }
+    public func readBlocking(_ location: ThumbnailLocation) -> Data? { readBlocking(location, marksUsed: true) }
+
+    private func readBlocking(_ location: ThumbnailLocation, marksUsed: Bool) -> Data? {
+        if marksUsed { usedPacks.withLock { _ = $0.insert(location.packID) } }
         guard let handle = handle(for: location.packID) else { return nil }
         let buffer = UnsafeMutableRawPointer.allocate(byteCount: location.length, alignment: 16)
         let count = pread(handle.descriptor, buffer, location.length, off_t(location.offset))
@@ -114,8 +116,52 @@ public final class ThumbnailPackStore: Sendable {
         }
     }
 
+    // MARK: Compaction
+
+    /// Frees the bytes nothing refers to, after thumbnails were removed: copies what's left of each
+    /// sparse pack into a new one, and deletes the old. It needs room for one pack at most. It can stop
+    /// anywhere, because an old pack goes only once its copies are on disk and recorded.
+    public func compact() async throws {
+        let sparse = try await store.sparseThumbnailPacks()
+        guard !sparse.isEmpty else { return }
+        // Nothing may be added to a pack that's about to go.
+        await writer.finish(Set(sparse))
+        for pack in sparse {
+            var offset: Int64 = 0
+            while true {
+                try Task.checkCancellation()
+                let page = try await store.thumbnails(inPack: pack, from: offset, limit: Self.compactionBatch)
+                guard let last = page.last else { break }
+                offset = last.location.offset + 1
+
+                var kept: [(assetID: AssetID, location: ThumbnailLocation, thumbnail: EncodedThumbnail)] = []
+                var lost: [(assetID: AssetID, location: ThumbnailLocation)] = []
+                for (asset, location) in page {
+                    if let data = readBlocking(location, marksUsed: false) {
+                        let thumbnail = EncodedThumbnail(
+                            tier: location.tier, data: data, width: location.width, height: location.height)
+                        kept.append((asset, location, thumbnail))
+                    } else {
+                        lost.append((asset, location))
+                    }
+                }
+                let copies = try await writer.append(kept.map(\.thumbnail), syncs: true)
+                let moves = zip(kept, copies).map { ThumbnailMove(assetID: $0.assetID, from: $0.location, to: $1) }
+                try await store.moveThumbnails(moves, lost: lost)
+            }
+            // One recorded here just now stays, and so does the pack, until the next time.
+            if try await store.deleteThumbnailPackIfEmpty(pack) { deleteFile(of: pack) }
+        }
+    }
+
+    private static let compactionBatch = 128
+
     private func remove(_ pack: Int64) async throws {
         try await store.deleteThumbnailPack(pack)
+        deleteFile(of: pack)
+    }
+
+    private func deleteFile(of pack: Int64) {
         // A read in progress keeps its own reference, so its descriptor stays valid until it's done.
         _ = handles.withLock { $0.removeValue(forKey: pack) }
         try? FileManager.default.removeItem(at: Self.fileURL(in: directory, pack: pack))
@@ -154,38 +200,62 @@ private actor PackWriter {
 
     func openPacks() -> Set<Int64> { Set(open.values.map(\.id)) }
 
-    func append(_ thumbnails: [EncodedThumbnail]) async throws -> [ThumbnailLocation] {
+    /// Closes these packs, if they're open, so the next thumbnail starts a new one.
+    func finish(_ packs: Set<Int64>) {
+        for (tier, pack) in open where packs.contains(pack.id) { finish(pack, tier) }
+    }
+
+    private func finish(_ pack: OpenPack, _ tier: ThumbnailTier) {
+        // `append` may still have to promise that its bytes are on disk.
+        fsync(pack.descriptor)
+        close(pack.descriptor)
+        open[tier] = nil
+    }
+
+    /// - Parameter syncs: Return only once the bytes are on disk.
+    func append(_ thumbnails: [EncodedThumbnail], syncs: Bool = false) async throws -> [ThumbnailLocation] {
         var locations: [ThumbnailLocation] = []
         locations.reserveCapacity(thumbnails.count)
+        var sizes: [Int64: Int64] = [:]
         for thumbnail in thumbnails {
             var pack = try await pack(for: thumbnail.tier)
             let offset = pack.size
             try write(thumbnail.data, to: pack.descriptor, at: offset)
             pack.size += Int64(thumbnail.data.count)
             open[thumbnail.tier] = pack
+            sizes[pack.id] = pack.size
             locations.append(
                 ThumbnailLocation(
                     tier: thumbnail.tier, packID: pack.id, offset: offset, length: thumbnail.data.count,
                     width: thumbnail.width, height: thumbnail.height))
         }
-        for tier in Set(thumbnails.map(\.tier)) {
-            if let pack = open[tier] { try await store.setThumbnailPackSize(pack.id, byteCount: pack.size) }
+        if syncs {
+            for pack in open.values where sizes[pack.id] != nil && fsync(pack.descriptor) != 0 {
+                throw ThumbnailPackError.writeFailed(errno)
+            }
         }
+        for (pack, size) in sizes { try await store.setThumbnailPackSize(pack, byteCount: size) }
         return locations
     }
 
     private func pack(for tier: ThumbnailTier) async throws -> OpenPack {
         if let pack = open[tier] {
             guard pack.size >= limit else { return pack }
-            close(pack.descriptor)
-            open[tier] = nil
+            finish(pack, tier)
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let id = try await store.insertThumbnailPack(tier: tier)
+        if open[tier] != nil {
+            // Another append opened one meanwhile.
+            try await store.deleteThumbnailPack(id)
+            return try await pack(for: tier)
+        }
         let path = ThumbnailPackStore.fileURL(in: directory, pack: id).path
         let descriptor = Darwin.open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o644)
         guard descriptor >= 0 else { throw ThumbnailPackError.writeFailed(errno) }
-        return OpenPack(id: id, descriptor: descriptor, size: 0)
+        let pack = OpenPack(id: id, descriptor: descriptor, size: 0)
+        open[tier] = pack
+        return pack
     }
 
     private func write(_ data: Data, to descriptor: Int32, at offset: Int64) throws {

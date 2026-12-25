@@ -217,6 +217,13 @@ extension LibraryStore {
                         record.modifiedTime.nanoseconds,
                     ]) ?? false
                 guard isCurrent else { continue }
+                // Compaction may have deleted the pack before this recorded it. It gets made again.
+                let packs = Set(record.locations.map(\.packID))
+                let found = try Int.fetchOne(
+                    db,
+                    sql: "SELECT count(*) FROM thumbnail_packs WHERE id IN (\(databaseQuestionMarks(count: packs.count)))",
+                    arguments: StatementArguments(Array(packs)))
+                guard found == packs.count else { continue }
 
                 for location in record.locations {
                     try insert.execute(arguments: [
@@ -244,14 +251,30 @@ extension LibraryStore {
     }
 
     /// Forgets a thumbnail whose bytes turned out to be missing, so that it gets made again.
-    public func dropThumbnail(asset: AssetID, tier: ThumbnailTier) async throws {
+    /// Returns false if it isn't at `location` any more, because it was removed, replaced or moved to
+    /// another pack since that was read.
+    @discardableResult
+    public func dropThumbnail(asset: AssetID, at location: ThumbnailLocation) async throws -> Bool {
         try await pool.write { db in
-            try db.execute(
-                sql: "DELETE FROM thumbnails WHERE asset_id = ? AND tier = ?",
-                arguments: [asset.rawValue, tier.rawValue])
+            guard try Self.deleteThumbnail(of: asset, at: location, db) else { return false }
             try db.execute(
                 sql: "UPDATE assets SET thumbnail_state = 0 WHERE id = ? AND thumbnail_state != 3",
                 arguments: [asset.rawValue])
+            return true
+        }
+    }
+
+    /// Whether a finished asset lacks a size its original is large enough for: it was evicted, or the
+    /// user removed it. Unknown dimensions count as large enough.
+    public func lacksThumbnail(asset: AssetID, tier: ThumbnailTier, minimumLongEdge: Int) async throws -> Bool {
+        try await pool.read { db in
+            let stored = try Int.fetchAll(
+                db, sql: "SELECT tier FROM thumbnails WHERE asset_id = ?", arguments: [asset.rawValue])
+            if stored.contains(tier.rawValue) { return false }
+            guard tier == .large, !stored.isEmpty else { return true }
+            let longEdge = try Int.fetchOne(
+                db, sql: "SELECT max(width, height) FROM assets WHERE id = ?", arguments: [asset.rawValue])
+            return longEdge.map { $0 > minimumLongEdge } ?? true
         }
     }
 
@@ -266,10 +289,11 @@ extension LibraryStore {
         }
     }
 
+    /// Packs only grow, and two writes can record their sizes out of order.
     public func setThumbnailPackSize(_ id: Int64, byteCount: Int64) async throws {
         try await pool.write { db in
             try db.execute(
-                sql: "UPDATE thumbnail_packs SET byte_count = ? WHERE id = ?", arguments: [byteCount, id])
+                sql: "UPDATE thumbnail_packs SET byte_count = max(byte_count, ?) WHERE id = ?", arguments: [byteCount, id])
         }
     }
 

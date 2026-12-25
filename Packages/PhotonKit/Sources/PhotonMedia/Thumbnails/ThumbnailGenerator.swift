@@ -1,6 +1,7 @@
 import Foundation
 import PhotonCore
 import PhotonIndex
+import Synchronization
 import os
 
 /// Makes thumbnails from originals, on request for tiles on screen and in the background for the rest.
@@ -19,6 +20,8 @@ public final class ThumbnailGenerator: Sendable {
     private let packs: ThumbnailPackStore
     private let scheduler: @Sendable (VolumeID) -> VolumeIOScheduler?
     private let video: (any VideoThumbnailing)?
+    /// Finished assets whose original turned out to have no more to give, so it isn't read again.
+    private let exhausted = Mutex<Set<AssetID>>([])
     private static let signposter = OSSignposter(subsystem: Signposts.subsystem, category: "Thumbnails")
 
     /// - Parameters:
@@ -49,7 +52,7 @@ public final class ThumbnailGenerator: Sendable {
     /// Brings one asset up to date, reporting after each stage so that a tile can show the preview
     /// while the full read runs. Throws `CancellationError` when the tile goes away first.
     public func generate(
-        asset: AssetID, instance: FileInstanceID, priority: IOPriority,
+        asset: AssetID, instance: FileInstanceID, wanted: ThumbnailTier = .small, priority: IOPriority,
         progress: @Sendable () -> Void
     ) async throws {
         guard var job = try await store.thumbnailJob(asset: asset, instance: instance),
@@ -65,10 +68,19 @@ public final class ThumbnailGenerator: Sendable {
                 return
             }
         }
-        if job.state == .preview,
+        var needsFull = job.state == .preview
+        if job.state == .complete, !exhausted.withLock({ $0.contains(asset) }) {
+            // Evicted or removed by the user since it was made. The background stage leaves it to this.
+            needsFull = try await store.lacksThumbnail(
+                asset: asset, tier: wanted, minimumLongEdge: ThumbnailSizes.minimumForLarge)
+        }
+        if needsFull,
             let produced = try await run(.full, job: job, priority: priority, scheduler: scheduler)
         {
             try await record([produced])
+            if produced.set?.thumbnails.contains(where: { $0.tier == wanted }) != true {
+                exhausted.withLock { _ = $0.insert(asset) }
+            }
             progress()
         }
     }

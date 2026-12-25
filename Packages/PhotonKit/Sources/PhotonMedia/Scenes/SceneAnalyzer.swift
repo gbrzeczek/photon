@@ -94,7 +94,7 @@ public final class SceneAnalyzer: Sendable {
         try Task.checkCancellation()
         guard let data = packs.readBlocking(job.thumbnail) else {
             // Its bytes are gone, so it's made again, and analyzed after that.
-            try await store.dropThumbnail(asset: job.assetID, tier: .small)
+            try await store.dropThumbnail(asset: job.assetID, at: job.thumbnail)
             return nil
         }
         let measured = await Self.measure(data)

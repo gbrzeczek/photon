@@ -328,6 +328,100 @@ struct ThumbnailPipelineTests {
         #expect(try await fixture.packs.cacheByteCount() < before)
     }
 
+    @Test("Removing one folder's thumbnails gives their bytes back, and the rest still read")
+    func compaction() async throws {
+        let fixture = try PipelineFixture()
+        for folder in ["Keep", "Clear"] {
+            try FileManager.default.createDirectory(
+                at: fixture.media.appending(path: folder), withIntermediateDirectories: true)
+            for index in 0..<4 { try fixture.write("\(folder)/\(index).jpg", seed: folder == "Keep" ? UInt64(index) : UInt64(index + 50)) }
+        }
+        let volume = try await fixture.index()
+        _ = try await fixture.generator.runBackground(volume: volume)
+        let rows = try await fixture.rows(volume)
+        let cleared = rows.filter { $0.path.directory.hasSuffix("Clear") }
+        let kept = rows.filter { $0.path.directory.hasSuffix("Keep") }
+        #expect(cleared.count == 4 && kept.count == 4)
+        let before = try fixture.store.thumbnailLocationsBlocking(assets: kept.map(\.assetID)).mapValues { locations in
+            Dictionary(uniqueKeysWithValues: locations.map { ($0.tier, fixture.packs.readBlocking($0)) })
+        }
+
+        let scope = BrowseScope(volume: volume, path: cleared[0].path.directory)
+        try await fixture.store.removeThumbnails(in: scope, tiers: Set(ThumbnailTier.allCases))
+        try await fixture.packs.compact()
+
+        let usage = try await fixture.store.storageUsage()
+        #expect(try await fixture.packs.cacheByteCount() == usage.total.total)
+        let directory = fixture.store.databaseURL.deletingLastPathComponent().appending(path: "Thumbnails")
+        let onDisk = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey])
+            .reduce(0) { $0 + (try $1.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) }
+        #expect(Int64(onDisk) == usage.total.total)
+        let after = try fixture.store.thumbnailLocationsBlocking(assets: rows.map(\.assetID))
+        for row in cleared { #expect(after[row.assetID] == nil) }
+        for row in kept {
+            let locations = try #require(after[row.assetID])
+            #expect(Set(locations.map(\.tier)) == [.small, .large])
+            for location in locations {
+                let data = fixture.packs.readBlocking(location)
+                #expect(data != nil && data == before[row.assetID]?[location.tier])
+            }
+        }
+        // Nothing left to do, so nothing is copied again.
+        #expect(try await fixture.store.sparseThumbnailPacks().isEmpty)
+    }
+
+    @Test("Removed thumbnails aren't made in the background, only for a tile that asks")
+    func remadeOnRequest() async throws {
+        let fixture = try PipelineFixture()
+        try fixture.write("photo.jpg")
+        try fixture.write("tiny.jpg", width: 200, height: 100, seed: 2)
+        let volume = try await fixture.index()
+        _ = try await fixture.generator.runBackground(volume: volume)
+        let rows = try await fixture.rows(volume)
+        try await fixture.store.removeThumbnails(in: nil, tiers: [.large])
+        func tiers(_ row: BrowseRow) throws -> Set<ThumbnailTier> {
+            Set(try fixture.store.thumbnailLocationsBlocking(assets: [row.assetID])[row.assetID]?.map(\.tier) ?? [])
+        }
+        #expect(try tiers(rows[0]) == [.small])
+        #expect(try await fixture.generator.runBackground(volume: volume).full == 0)
+
+        for row in rows {
+            try await fixture.generator.generate(
+                asset: row.assetID, instance: row.instanceID, wanted: .large, priority: .visible) {}
+        }
+        #expect(try tiers(rows[0]) == [.small, .large])
+        // Too small for a large one, so there was nothing to read it for.
+        #expect(try tiers(rows[1]) == [.small])
+
+        try await fixture.store.removeThumbnails(in: nil, tiers: Set(ThumbnailTier.allCases))
+        #expect(try await fixture.store.thumbnailBacklog(volume: volume) == 0)
+        try await fixture.generator.generate(asset: rows[1].assetID, instance: rows[1].instanceID, priority: .visible) {}
+        #expect(try tiers(rows[1]) == [.small])
+        #expect(try tiers(rows[0]).isEmpty)
+    }
+
+    @Test("A thumbnail whose pack went before it was recorded is skipped, and one that moved isn't dropped")
+    func staleLocations() async throws {
+        let fixture = try PipelineFixture()
+        try fixture.write("photo.jpg")
+        let volume = try await fixture.index()
+        _ = try await fixture.generator.runBackground(volume: volume)
+        let row = try #require(try await fixture.rows(volume).first)
+        let old = try #require(
+            try fixture.store.thumbnailLocationsBlocking(assets: [row.assetID])[row.assetID]?.first { $0.tier == .small })
+        var gone = old
+        gone.packID = 999
+        let recorded = try await fixture.store.recordThumbnails([
+            ThumbnailRecord(
+                assetID: row.assetID, instanceID: row.instanceID, size: row.size, modifiedTime: row.modifiedTime,
+                state: .complete, dominantColor: nil, locations: [gone])
+        ])
+        #expect(recorded.isEmpty)
+        #expect(try await fixture.store.dropThumbnail(asset: row.assetID, at: gone) == false)
+        #expect(try await fixture.store.thumbnailBacklog(volume: volume) == 0)
+        #expect(fixture.packs.readBlocking(old) != nil)
+    }
+
     @Test("The memory cache stays within its limit, and returns the nearest size")
     func memoryCache() throws {
         var options = SyntheticMedia.ImageOptions()

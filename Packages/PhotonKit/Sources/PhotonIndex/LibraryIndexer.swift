@@ -447,6 +447,15 @@ public final class LibraryIndexer: Sendable {
         drop(session, at: mountPoint)
     }
 
+    /// The user removed this volume from the library. Its reads stop, and nothing connects it again unless
+    /// a folder on it is added. Call once its rows are gone.
+    public func forget(_ volume: VolumeID) {
+        let found = sessions.withLock { sessions in sessions.first { $0.value.volume == volume } }
+        guard let (mountPoint, session) = found else { return }
+        session.scheduler.suspend()
+        drop(session, at: mountPoint)
+    }
+
     /// The mounted volume behind an online volume.
     public func mount(of volume: VolumeID) -> MountedVolume? {
         sessions.withLock { sessions in

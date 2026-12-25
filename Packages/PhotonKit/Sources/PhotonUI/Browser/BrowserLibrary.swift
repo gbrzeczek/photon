@@ -52,6 +52,7 @@ public final class BrowserLibrary {
     /// Tree and hidden-folder writes, one after another, so the library ends as the sidebar does.
     @ObservationIgnored private var folderWrites: Task<Void, Never>?
     @ObservationIgnored private let packs: ThumbnailPackStore
+    @ObservationIgnored private var reclaiming: Task<Void, Never>?
     @ObservationIgnored private var monitor: VolumeEventMonitor?
     @ObservationIgnored private var backgroundTasks: [VolumeID: Task<Void, Never>] = [:]
     @ObservationIgnored private var rescanTasks: [VolumeID: Task<Void, Never>] = [:]
@@ -155,14 +156,107 @@ public final class BrowserLibrary {
         Task {
             try? await Task.sleep(for: .seconds(3))
             startSceneAnalysis()
+            // Anything the last run removed and quit before freeing. Usually there's nothing to do.
+            await reclaimSpace()
         }
     }
 
-    // MARK: Thumbnail cache
+    // MARK: Storage
 
-    /// How much the thumbnail cache takes on the internal disk. Nil if the library can't say.
-    nonisolated func thumbnailCacheByteCount() async -> Int64? {
-        try? await packs.cacheByteCount()
+    /// What the library takes on the internal disk. Nil if the library can't say.
+    nonisolated func storageReport() async -> StorageReport? {
+        guard let usage = try? await store.storageUsage(), let packBytes = try? await packs.cacheByteCount()
+        else { return nil }
+        return StorageReport(usage: usage, packBytes: packBytes, databaseBytes: await store.databaseByteCount())
+    }
+
+    /// Removes stored thumbnails for a drive or a folder, or for everything, and frees their space. Tiles
+    /// keep the pictures they have in memory, and make new ones as they're needed while the drive is
+    /// connected.
+    func removeThumbnails(in scope: BrowseScope?, tiers: Set<ThumbnailTier>) async {
+        do {
+            try await store.removeThumbnails(in: scope, tiers: tiers)
+            await reclaimSpace()
+        } catch {
+            onNotice?("The thumbnails couldn't be removed. \(error.localizedDescription)")
+        }
+    }
+
+    /// Gives removed thumbnails' bytes back to the disk, off the main thread, one run at a time.
+    func reclaimSpace() async {
+        let previous = reclaiming
+        let packs = packs
+        let store = store
+        let task = Task.detached(priority: .utility) {
+            await previous?.value
+            // What fails here is only space, and the next run frees it.
+            try? await packs.compact()
+            try? await store.reclaimDatabaseSpace()
+        }
+        reclaiming = task
+        await task.value
+    }
+
+    /// Takes a drive (an empty path) or an added folder out of the library, connected or not. No file on
+    /// the drive changes. Returns false if it couldn't be, with the reason shown as a notice.
+    func removeFromLibrary(_ scope: BrowseScope) async -> Bool {
+        // The same flag as Add Folder, so neither can start during the other.
+        guard !isIndexing else {
+            onNotice?("Photon is adding a folder. Try again when it's done.")
+            return false
+        }
+        isIndexing = true
+        defer { isIndexing = false }
+        lastError = nil
+        let volume = scope.volume
+        let name = name(of: scope)
+        activity = "Removing “\(name)”…"
+        defer { activity = "" }
+
+        // A connection under way could add the volume again as a new one. Mount events wait their turn.
+        while isConnecting { try? await Task.sleep(for: .milliseconds(20)) }
+        isConnecting = true
+        for tasks in [rescanTasks, backgroundTasks] {
+            tasks[volume]?.cancel()
+            await tasks[volume]?.value
+        }
+        let interrupted = interruptedRescans.removeValue(forKey: volume)
+        await folderWrites?.value
+
+        var removal: LibraryRemoval?
+        do {
+            removal = try await store.removeFromLibrary(scope)
+        } catch {
+            onNotice?("“\(name)” couldn't be removed. \(error.localizedDescription)")
+        }
+        if removal?.removedVolume == true {
+            indexer.forget(volume)
+            deniedVolumes.remove(volume)
+        }
+        if removal != nil {
+            expandedFolders = (try? await store.expandedFolders()) ?? expandedFolders
+            hiddenFolders = (try? await store.hiddenFolders()) ?? hiddenFolders
+            await refresh()
+        }
+        isConnecting = false
+        if connectsAgain { Task { await connectVolumes() } }
+        refreshVolumes()
+
+        // What was stopped on a volume that's still here carries on.
+        if removal?.removedVolume != true {
+            if let interrupted {
+                startRescan(volume, mount: interrupted)
+            } else if onlineVolumes.contains(volume) {
+                startThumbnails(volume)
+            }
+        }
+        guard removal != nil else { return false }
+        // Scenes may have lost members.
+        hasGroupedScenes = false
+        startSceneAnalysis()
+        onNotice?("“\(name)” was removed from the library. Its files weren't changed.")
+        Task { await reclaimSpace() }
+        return true
     }
 
     /// Settings changed the limit. A lower one evicts at once, off the main thread, and this returns when
@@ -541,6 +635,14 @@ public final class BrowserLibrary {
             return "The volume isn't responding. Indexing continues when it's reconnected."
         }
     }
+}
+
+/// What Settings shows about space on the internal disk.
+struct StorageReport: Sendable, Hashable {
+    var usage: StorageUsage
+    /// Every pack, bytes not yet freed included, as the cache limit counts it.
+    var packBytes: Int64
+    var databaseBytes: Int64
 }
 
 /// An opened library, on its way from a background task to the main thread.

@@ -23,7 +23,10 @@ public struct PhotonSettingsView: View {
             Tab("General", systemImage: "gearshape", value: .general) {
                 GeneralSettings(settings: .shared, updater: updater)
             }
-            Tab("Storage", systemImage: "internaldrive", value: .storage) { StorageSettings(settings: .shared) }
+            Tab("Storage", systemImage: "internaldrive", value: .storage) {
+                // The drives load after the window has its size, and open into many rows, so it scrolls.
+                StorageSettings(settings: .shared).frame(height: 600)
+            }
         }
         .frame(width: 500)
         .scenePadding()
@@ -78,67 +81,5 @@ struct GeneralSettings: View {
             if let updater { UpdateSettings(updater: updater) }
         }
         .formStyle(.grouped)
-    }
-}
-
-struct StorageSettings: View {
-    @Bindable var settings: AppSettings
-    @State private var usedBytes: Int64?
-
-    var body: some View {
-        Form {
-            Section {
-                Picker(
-                    "Thumbnail cache limit",
-                    selection: Binding(
-                        get: { settings.thumbnailCacheLimit },
-                        set: { limit in
-                            settings.thumbnailCacheLimit = limit
-                            let bytes = settings.thumbnailCacheByteLimit
-                            Task {
-                                await settings.browser?.library.setThumbnailCacheByteLimit(bytes)
-                                await measure()
-                            }
-                        })
-                ) {
-                    ForEach(AppSettings.cacheLimitChoices, id: \.self) { Text("\($0) GB").tag($0) }
-                }
-                LabeledContent("In use") {
-                    Text(usedBytes.map { $0.formatted(.byteCount(style: .file)) } ?? "—")
-                        .monospacedDigit()
-                        .accessibilityIdentifier("photon.settings.cacheUsed")
-                }
-            } header: {
-                Text("Thumbnails")
-            } footer: {
-                Text(
-                    "Small thumbnails are always kept, so every photo shows something while its drive is disconnected. Larger ones are removed when the cache is full, least recently used first and favorites last."
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-            Section {
-                LabeledContent("Library") {
-                    Button("Show in Finder") {
-                        guard let url = settings.browser?.library.store.databaseURL else { return }
-                        NSWorkspace.shared.activateFileViewerSelecting([url])
-                    }
-                    .disabled(settings.browser == nil)
-                }
-            } footer: {
-                Text(
-                    "The library and its thumbnails are on this Mac. Photon never writes its own files to your drives, and only reads your photos and videos."
-                )
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .task(id: settings.browser == nil) { await measure() }
-    }
-
-    private func measure() async {
-        guard let library = settings.browser?.library else { return }
-        usedBytes = await library.thumbnailCacheByteCount()
     }
 }
