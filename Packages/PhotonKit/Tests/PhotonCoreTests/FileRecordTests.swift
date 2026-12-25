@@ -38,11 +38,17 @@ struct FileRecordTests {
         #expect(try await library.store.hiddenFolders().isEmpty)
     }
 
-    @Test("A volume's root can't be hidden")
-    func rootStaysVisible() async throws {
+    @Test("A hidden drive takes all its files out of every source, and they come back when shown")
+    func hiddenDrive() async throws {
         let library = try await TestLibrary()
-        try await library.store.setFolder(BrowseScope(volume: library.volume, path: ""), hidden: true)
-        #expect(try await library.store.hiddenFolders().isEmpty)
+        try await library.add("a.jpg", directory: "")
+        try await library.add("b.jpg", directory: "Photos")
+        let drive = BrowseScope(volume: library.volume, path: "")
+        try await library.store.setFolder(drive, hidden: true)
+        #expect(try await names(library, .allItems).isEmpty)
+        #expect(try await names(library, .allItems, showsHidden: true).count == 2)
+        try await library.store.setFolder(drive, hidden: false)
+        #expect(try await names(library, .allItems).count == 2)
     }
 
     @Test("A rename keeps the file's asset, and with it everything attached")

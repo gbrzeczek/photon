@@ -13,7 +13,7 @@ extension BrowserModel {
         Task {
             await library.setFolder(scope, hidden: hidden)
             if hidden, !settings.showsHiddenFolders {
-                setNotice("“\(scope.path.split(separator: "/").last ?? "")” is hidden. View › Show Hidden Folders shows it.")
+                setNotice("“\(library.name(of: scope))” is hidden. View › Show Hidden Folders shows it.")
             }
             leaveHiddenFolder()
             reload(keepPosition: true)
@@ -31,11 +31,11 @@ extension BrowserModel {
     public var showsHiddenFolders: Bool { settings.showsHiddenFolders }
 
     /// A hidden folder isn't somewhere to stay while hidden folders aren't shown. Goes up to the nearest
-    /// folder that shows, which a library root always does.
+    /// folder that shows, or to All Items when the library root is hidden too.
     func leaveHiddenFolder() {
         guard !settings.showsHiddenFolders, var scope, library.isHidden(scope) else { return }
         while library.isHidden(scope), let parent = scope.parent(within: "") { scope = parent }
-        open(scope)
+        open(!library.isHidden(scope) && library.contains(.folder(scope)) ? .folder(scope) : .allItems)
     }
 
     // MARK: Rename

@@ -212,8 +212,12 @@ public final class BrowserModel {
         leaveHiddenFolder()
     }
 
+    /// The first library root that shows, or All Items when every one is hidden.
     public func openFirstFolder() {
-        if let first = library.folders.first { open(BrowseScope(volume: first.volume, path: first.path)) }
+        guard !library.folders.isEmpty else { return }
+        let roots = library.folders.lazy.filter(\.isRoot).map { BrowseScope(volume: $0.volume, path: $0.path) }
+        let first = roots.first { settings.showsHiddenFolders || !library.isHidden($0) }
+        open(first.map(BrowseSource.folder) ?? .allItems)
     }
 
     public func open(_ scope: BrowseScope) { open(.folder(scope)) }
