@@ -49,6 +49,12 @@ public final class BrowserLibrary {
     /// Rename and Move to Trash, the only changes Photon makes to users' files.
     @ObservationIgnored let fileOperations: FileOperations
     @ObservationIgnored private var hasLoadedExpansion = false
+    /// Which refresh started last, and which one's folders are showing.
+    @ObservationIgnored private var refreshesStarted = 0
+    @ObservationIgnored private var refreshShown = 0
+    @ObservationIgnored private var progressRefresh: Task<Void, Never>?
+    /// How often the sidebar may be read again while indexing changes it.
+    private static let progressRefreshInterval: Duration = .milliseconds(500)
     /// Tree and hidden-folder writes, one after another, so the library ends as the sidebar does.
     @ObservationIgnored private var folderWrites: Task<Void, Never>?
     @ObservationIgnored private let packs: ThumbnailPackStore
@@ -394,12 +400,19 @@ public final class BrowserLibrary {
     }
 
     private func refresh() async {
+        refreshesStarted += 1
+        let turn = refreshesStarted
         do {
-            // Assigned only when they differ, because each assignment rebuilds the sidebar.
             let summaries = try await store.volumeSummaries()
-            if summaries != volumes { volumes = summaries }
             let found = try await store.folders()
-            if found != folders { folders = found }
+            // Refreshes can overlap and finish out of order. An older one would take back folders that a
+            // newer one has already shown.
+            if turn > refreshShown {
+                refreshShown = turn
+                // Assigned only when they differ, because each assignment rebuilds the sidebar.
+                if summaries != volumes { volumes = summaries }
+                if found != folders { folders = found }
+            }
             if !hasLoadedFolders { hasLoadedFolders = true }
             if !hasLoadedExpansion {
                 hasLoadedExpansion = true
@@ -560,8 +573,18 @@ public final class BrowserLibrary {
         case .processing(let processed):
             activity = "Read \(processed) files…"
         }
-        Task { await refresh() }
+        refreshForProgress()
         onContentChanged?()
+    }
+
+    /// Progress comes with every directory, far more often than the sidebar needs to change.
+    private func refreshForProgress() {
+        guard progressRefresh == nil else { return }
+        progressRefresh = Task {
+            await refresh()
+            try? await Task.sleep(for: Self.progressRefreshInterval)
+            progressRefresh = nil
+        }
     }
 
     private func startThumbnails(_ volume: VolumeID) {

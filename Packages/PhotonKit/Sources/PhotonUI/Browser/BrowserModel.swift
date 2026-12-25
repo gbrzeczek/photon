@@ -132,6 +132,8 @@ public final class BrowserModel {
     @ObservationIgnored private(set) var isOrderHeld = false
     /// A sorted query hasn't landed yet, so the rows showing aren't an order to hold.
     @ObservationIgnored private var awaitsSort = false
+    /// A result is going into the views, so what scrolls now isn't the user.
+    @ObservationIgnored private(set) var isInstallingResult = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// The source an `open` is looking up a session for, and which open is the latest. Indexing asks for
     /// the first folder with every progress report, and only the latest open may land.
@@ -404,8 +406,10 @@ public final class BrowserModel {
         pages.reset(next)
         selection.install(rows: nextSelected, current: current, asset: asset)
         selectedCount = nextSelected.count
+        isInstallingResult = true
         grid?.resultDidChange(next, anchor: anchor, rows: rows, prefix: prefix)
         list?.resultDidChange(next, anchor: anchor, rows: rows, prefix: prefix)
+        isInstallingResult = false
         isLoading = false
         if isViewerOpen {
             if next.count == 0 { closeViewer(animated: false) } else { viewer?.resultDidChange() }

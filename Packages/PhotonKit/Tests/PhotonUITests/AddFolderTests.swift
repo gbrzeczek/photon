@@ -124,7 +124,15 @@ struct AddFolderTests {
                 model.onResult = nil
                 continuation.resume()
             }
-            model.reload(keepPosition: true)
+            model.open(.favorites)
+        }
+        // Away and back, because a tile that stays on screen keeps its picture and reads nothing.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            model.onResult = { _ in
+                model.onResult = nil
+                continuation.resume()
+            }
+            model.open(.allItems)
         }
         #expect(model.itemCount == 12)
         let shown = try await until {

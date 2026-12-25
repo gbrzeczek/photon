@@ -126,8 +126,12 @@ final class TileGridView: NSView, BrowserContent {
     private var selectOnRelease: Int?
     /// The tile whose photo is flying to or from the viewer.
     private var hiddenAsset: Int64?
-    /// Between a new result and its tiles, when a preview waits to see whether its video is still there.
+    /// Between a new result and its tiles. A preview waits to see whether its video is still there, and
+    /// scrolling to the anchor places nothing until the end.
     private var isReloading = false
+    /// During a reload, the tiles that were on screen. One whose asset still shows keeps its picture and
+    /// its request, so that a reload while indexing changes only what's new.
+    private var carriedTiles: [Int64: TileLayer] = [:]
     private var band: RubberBand?
     /// Where the pointer is, in the window. Scrolling moves the band with no event of its own.
     private var bandPointer = CGPoint.zero
@@ -326,6 +330,12 @@ final class TileGridView: NSView, BrowserContent {
     @objc private func boundsChanged() {
         let now = ContinuousClock.now
         let top = viewportTop
+        // Not a scroll of the user's. The reload places the tiles once, when it's done.
+        guard !isReloading else {
+            lastScrollTop = top
+            needsThumbnailRequests = true
+            return
+        }
         // The pointer is over another tile now, and it hasn't rested there.
         if top != lastScrollTop { videoPreview.stop() }
         let elapsed = (now - lastScrollTime) / .seconds(1)
@@ -401,7 +411,8 @@ final class TileGridView: NSView, BrowserContent {
                     if videoPreview.owns(tile) { videoPreview.tileDidResize() }
                 }
             } else {
-                let tile = freeTiles.popLast() ?? makeTile()
+                let carried = carriedTiles.removeValue(forKey: result.assetIDs[row])
+                let tile = carried ?? freeTiles.popLast() ?? makeTile()
                 tile.stamp = stamp
                 tile.isHidden = false
                 tile.frame = frame.offsetBy(dx: 0, dy: -base)
@@ -411,7 +422,7 @@ final class TileGridView: NSView, BrowserContent {
             }
         }
         for (row, tile) in tiles where tile.stamp != stamp {
-            recycle(tile, row: row)
+            recycle(tile)
             tiles[row] = nil
         }
         placeFocusRing()
@@ -426,7 +437,7 @@ final class TileGridView: NSView, BrowserContent {
         return tile
     }
 
-    private func recycle(_ tile: TileLayer, row: Int) {
+    private func recycle(_ tile: TileLayer) {
         if videoPreview.owns(tile), !isReloading { videoPreview.stop() }
         tile.isHidden = true
         tile.opacity = 1
@@ -444,7 +455,7 @@ final class TileGridView: NSView, BrowserContent {
         if !isReloading { videoPreview.stop() }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for (row, tile) in tiles { recycle(tile, row: row) }
+        for tile in tiles.values { recycle(tile) }
         tiles.removeAll(keepingCapacity: true)
         tilesByAsset.removeAll(keepingCapacity: true)
         focusRing.isHidden = true
@@ -469,11 +480,15 @@ final class TileGridView: NSView, BrowserContent {
             tile.setMark(artwork.mark(key: markKey), key: markKey, scale: backingScale)
         }
 
-        if tile.isVideo {
-            tile.setBadge(artwork.durationBadge(seconds: Int(result.durations[row])), scale: backingScale)
-        }
+        tile.setBadge(
+            tile.isVideo ? artwork.durationBadge(seconds: Int(result.durations[row])) : nil, scale: backingScale)
         let assetID = AssetID(rawValue: asset)
-        if let nearest = loader.cache.nearest(asset: assetID, wanted: wanted) {
+        let nearest = loader.cache.nearest(asset: assetID, wanted: wanted)
+        if let shown = tile.shownTier, nearest.map({ $0.tier <= shown }) ?? true {
+            // Carried over a reload with its picture, which memory may have let go of since.
+            let turns = result.quarterTurns(row)
+            if turns != tile.quarterTurns { tile.setPicture(tile.picture, gravity: .resizeAspectFill, turns: turns) }
+        } else if let nearest {
             show(nearest, on: tile)
         } else if tile.isVideo {
             // Until its frame arrives, or for good when there's no engine for its format.
@@ -612,18 +627,25 @@ final class TileGridView: NSView, BrowserContent {
     }
 
     func resultDidChange(_ result: BrowseResult, anchor: ViewAnchor?, rows: AspectRows?, prefix: [Double]) {
+        // One transaction for all of it. An outermost one commits to the screen as it ends, so clearing
+        // the tiles in one and placing them in another could show an empty grid for a frame.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         self.result = result
         tileAnimation = nil
         scrollZoom = nil
         fullPassGeneration += 1
-        // Tile objects stay, but they may now show other rows. A reload while indexing comes every
-        // couple of seconds, and a preview whose video is still on screen carries on in its new tile.
+        // A reload while indexing comes every couple of seconds, so tiles follow their assets to their new
+        // rows, and a preview whose video is still on screen carries on.
         isReloading = true
+        carriedTiles = tilesByAsset
+        tiles.removeAll(keepingCapacity: true)
+        tilesByAsset.removeAll(keepingCapacity: true)
         defer {
             isReloading = false
             videoPreview.reattach(to: videoPreview.asset.flatMap { tilesByAsset[$0.rawValue] })
         }
-        recycleAll()
         tileLayout.setItems(result.aspects, prefix: prefix, rows: nil)
         tileLayout.resize(width: max(clip.bounds.width, 1), tile: CGFloat(model.tileSize))
         // The query's pass only counts if nothing has changed since it started.
@@ -643,6 +665,9 @@ final class TileGridView: NSView, BrowserContent {
             scroll(toTop: 0)
         }
         updateTiles(force: true)
+        for tile in carriedTiles.values { recycle(tile) }
+        carriedTiles.removeAll()
+        updateBand()
         updateAccessibilityValue()
         startTicking()
     }
@@ -775,10 +800,13 @@ final class TileGridView: NSView, BrowserContent {
                 coverage: viewportHeight * 2)
             startFullPass(anchor: row)
         }
-        recycleAll()
-        applyContentHeight()
-        if let anchor { scrollAnchorIntoPlace(anchor) }
-        updateTiles(force: true)
+        // Together, for the same reason as in a reload.
+        withoutActions {
+            recycleAll()
+            applyContentHeight()
+            if let anchor { scrollAnchorIntoPlace(anchor) }
+            updateTiles(force: true)
+        }
     }
 
     // MARK: Zooming

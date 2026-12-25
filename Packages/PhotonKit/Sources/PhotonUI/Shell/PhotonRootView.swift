@@ -120,6 +120,8 @@ struct LaunchSettings {
     }
 }
 
+/// Reads nothing that indexing changes, such as the folders or volumes. Each change would rebuild the
+/// toolbar, which shows as a flicker.
 private struct BrowserShell: View {
     let library: BrowserLibrary
     let model: BrowserModel
@@ -139,22 +141,9 @@ private struct BrowserShell: View {
         .focusedSceneValue(\.browserModel, model)
         .toolbar { toolbar }
         .modifier(SearchField(model: model))
-        .modifier(WindowTitle(model: model, folder: title))
+        .modifier(WindowTitle(library: library, model: model))
         .sheet(item: Binding(get: { model.smartAlbumRequest }, set: { model.smartAlbumRequest = $0 })) { request in
             SmartAlbumEditor(library: library, model: model, album: request.album)
-        }
-    }
-
-    private var title: String {
-        switch model.source {
-        case nil: return "Photon"
-        case .allItems: return "All Items"
-        case .favorites: return "Favorites"
-        case .album(let id): return library.albums.first { $0.id == id }?.name ?? "Album"
-        case .tag(let id): return library.tags.first { $0.id == id }?.name ?? "Tag"
-        case .folder(let scope):
-            return scope.path.split(separator: "/").last.map(String.init)
-                ?? library.volumes.first { $0.volume.id == scope.volume }?.volume.name ?? "Photon"
         }
     }
 
@@ -162,9 +151,7 @@ private struct BrowserShell: View {
     private var detail: some View {
         ZStack {
             BrowserContentRepresentable(model: model)
-            if library.hasLoadedFolders, library.folders.isEmpty, !library.isIndexing {
-                WelcomeView(addFolder: chooseFolder) { library.addFolder($0) }
-            }
+            EmptyLibraryWelcome(library: library, addFolder: chooseFolder)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { StatusBar(library: library, model: model) }
     }
@@ -189,9 +176,7 @@ private struct BrowserShell: View {
 
             KindFilterMenu(model: model)
 
-            Button("Add Folder…", systemImage: "folder.badge.plus", action: chooseFolder)
-                .disabled(library.isIndexing)
-                .help("Add a folder to the library")
+            AddFolderButton(library: library, action: chooseFolder)
         }
         ToolbarItem { FavoriteButton(model: model) }
         ToolbarItem { InspectorButton(model: model) }
@@ -206,6 +191,31 @@ private struct BrowserShell: View {
         if panel.runModal() == .OK, let url = panel.url {
             library.addFolder(url)
         }
+    }
+}
+
+/// The welcome, while the library has no folders. Its own view, because the folders change all through
+/// indexing.
+private struct EmptyLibraryWelcome: View {
+    let library: BrowserLibrary
+    let addFolder: () -> Void
+
+    var body: some View {
+        if library.hasLoadedFolders, library.folders.isEmpty, !library.isIndexing {
+            WelcomeView(addFolder: addFolder) { library.addFolder($0) }
+        }
+    }
+}
+
+/// Its own view, so that indexing starting or ending doesn't rebuild the toolbar.
+private struct AddFolderButton: View {
+    let library: BrowserLibrary
+    let action: () -> Void
+
+    var body: some View {
+        Button("Add Folder…", systemImage: "folder.badge.plus", action: action)
+            .disabled(library.isIndexing)
+            .help("Add a folder to the library")
     }
 }
 
@@ -454,15 +464,28 @@ private struct SearchField: ViewModifier {
 }
 
 /// The folder in the browser, and the photo's name and date in the viewer, as Preview shows a file's.
-/// A modifier, so that a new photo changes the title without running `BrowserShell`'s body.
+/// A modifier, so that a new photo or a volume's counts changing doesn't run `BrowserShell`'s body.
 private struct WindowTitle: ViewModifier {
+    let library: BrowserLibrary
     let model: BrowserModel
-    let folder: String
 
     func body(content: Content) -> some View {
         content
-            .navigationTitle(model.viewerCaption?.name ?? folder)
+            .navigationTitle(model.viewerCaption?.name ?? title)
             .navigationSubtitle(model.viewerCaption?.detail ?? "")
+    }
+
+    private var title: String {
+        switch model.source {
+        case nil: return "Photon"
+        case .allItems: return "All Items"
+        case .favorites: return "Favorites"
+        case .album(let id): return library.albums.first { $0.id == id }?.name ?? "Album"
+        case .tag(let id): return library.tags.first { $0.id == id }?.name ?? "Tag"
+        case .folder(let scope):
+            return scope.path.split(separator: "/").last.map(String.init)
+                ?? library.volumes.first { $0.volume.id == scope.volume }?.volume.name ?? "Photon"
+        }
     }
 }
 

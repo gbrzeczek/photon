@@ -73,8 +73,10 @@ final class BrowserContainerView: NSView {
         DispatchQueue.main.async { [model] in model.contentDidLayOut() }
     }
 
-    /// Costs a comparison per scroll, never anything that grows with the library.
+    /// Costs a comparison per scroll, never anything that grows with the library. A reload that keeps the
+    /// anchor in place scrolls too, and would bring the buttons up every couple of seconds while indexing.
     @objc private func contentScrolled(_ notification: Notification) {
+        guard !model.isInstallingResult else { return }
         guard let clip = notification.object as? NSClipView else { return }
         let scrollView = model.viewMode == .tiles ? grid.scrollView : list.scrollView
         guard clip === scrollView.contentView, !model.isViewerOpen else { return }
