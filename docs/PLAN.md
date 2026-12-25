@@ -164,6 +164,7 @@ Each volume has its own I/O scheduler, at a concurrency of 4, with priorities: v
 - Tile layers use coordinates relative to a coarsely moving base, never document coordinates.
 - Accessibility, hit testing, selection, drag, context menus and focus rings are hand-built.
 - While indexing, the query runs at most every 2 seconds, and the query, layout and row map all run off the main thread.
+- **Order while files are read.** Sorting waits, because dates and sizes are still arriving and tiles would jump. Tiles showing keep their order and new ones go last, as they load. When reading ends, the chosen sort applies once: a view at the top stays there, and any other keeps its anchor. Opening a source, or changing the sort, search, filter or stacks, during that time sorts by what's known then.
 - Selection is ranges of rows, carried across reorders by the row map.
 - **Rubber band.** A plain drag on a tile drags the file. A drag from a gap, or with Shift or Command anywhere, draws a band. The rows are worked out off the main thread when the button comes up.
 - **Hover previews.** A video plays muted and looping in its tile after the pointer rests 0.6 seconds. Its layer appears only once a frame has moved past the seek, so nothing flashes black. Scrolling, zooming, a press, a key or the viewer stops it, and a reload moves it to the video's new tile. Reduce Motion and Settings turn it off.

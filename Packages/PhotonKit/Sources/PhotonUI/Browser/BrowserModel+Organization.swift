@@ -273,6 +273,6 @@ extension BrowserModel {
     func organizationDidChange() {
         organizationVersion += 1
         Task { await library.refreshOrganization() }
-        reload(keepPosition: true)
+        reload(keepPosition: true, holdsOrder: true)
     }
 }

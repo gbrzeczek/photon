@@ -31,6 +31,8 @@ public final class BrowserLibrary {
     /// access that was refused, which only the user can change, in System Settings.
     public private(set) var deniedVolumes: Set<VolumeID> = []
     public private(set) var isIndexing = false
+    /// Files are being found and read, so what the rows sort by is still changing.
+    var isReadingFiles: Bool { isIndexing || !rescanTasks.isEmpty }
     /// The library's folders have been read once, so an empty list really means none.
     public private(set) var hasLoadedFolders = false
     public private(set) var activity = ""
@@ -66,6 +68,8 @@ public final class BrowserLibrary {
     @ObservationIgnored private let ejector: VolumeEjector
     /// Tells the browser that the library changed. It decides how often to look.
     @ObservationIgnored var onContentChanged: (() -> Void)?
+    /// The last run reading files ended, whether or not it finished, so what the rows sort by has settled.
+    @ObservationIgnored var onFilesSettled: (() -> Void)?
     /// A volume came online or went away. The rows are the same, but what they can do isn't.
     @ObservationIgnored var onVolumesChanged: (() -> Void)?
     /// Something worth a line in the status bar for a moment.
@@ -243,6 +247,7 @@ public final class BrowserLibrary {
                 }
             }
             rescanTasks[volume] = nil
+            defer { filesMayHaveSettled() }
             if !isIndexing { activity = "" }
             switch report?.outcome {
             case .cancelled:
@@ -401,7 +406,10 @@ public final class BrowserLibrary {
         lastError = nil
         activity = "Reading folders…"
         Task {
-            defer { isIndexing = false }
+            defer {
+                isIndexing = false
+                filesMayHaveSettled()
+            }
             // One run at a time on a volume. Pending work is stored, so the next run picks it up.
             for task in rescanTasks.values { task.cancel() }
             for task in rescanTasks.values { await task.value }
@@ -431,6 +439,16 @@ public final class BrowserLibrary {
             interruptedRescans.removeAll()
             for (volume, mount) in interrupted { startRescan(volume, mount: mount) }
         }
+    }
+
+    /// Stands in for a run of Add Folder, starting or ending, with no files to read.
+    func setIndexingForTesting(_ indexing: Bool) {
+        isIndexing = indexing
+        filesMayHaveSettled()
+    }
+
+    private func filesMayHaveSettled() {
+        if !isReadingFiles { onFilesSettled?() }
     }
 
     private func noteAccess(_ report: IndexReport) {

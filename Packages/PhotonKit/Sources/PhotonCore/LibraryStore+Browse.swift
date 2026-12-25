@@ -10,10 +10,16 @@ extension LibraryStore {
     }
 
     /// Runs a sorted query over any source, filtered by a search and with stacks collapsed unless asked.
+    ///
+    /// With `held`, `sort` is put off: rows in `held` keep its order, and the rest follow in the order they
+    /// entered the library. While files are being read, their dates change, and sorting would move them.
     public func browse(
-        _ source: BrowseSource, sort: BrowseSort, options: BrowseOptions = BrowseOptions()
+        _ source: BrowseSource, sort: BrowseSort, options: BrowseOptions = BrowseOptions(),
+        holding held: BrowseResult? = nil
     ) async throws -> BrowseResult {
-        let usesNames = sort.key == .name || sort.key == .type
+        // Held rows need no sort key of their own, so they take the cheapest one.
+        let key = held == nil ? sort.key : .size
+        let usesNames = key == .name || key == .type
         let search = SearchQuery(options.search)
         let raw = try await pool.read { db in
             let filter = AssetFilter.and([
@@ -24,14 +30,14 @@ extension LibraryStore {
             let columns = BrowseColumns.fetchSQL(filter: filter, names: usesNames)
             var columnsOut = BrowseColumns()
             let rows = try Row.fetchCursor(db, sql: columns.sql, arguments: StatementArguments(columns.arguments))
-            while let row = try rows.next() { columnsOut.append(row, names: usesNames, sort: sort.key) }
+            while let row = try rows.next() { columnsOut.append(row, names: usesNames, sort: key) }
             if !options.expandsStacks {
                 columnsOut.stacks = try StackMap.fetch(
                     db, open: Set(options.openStacks.map(\.rawValue)), scenes: options.stacksScenes)
             }
             return columnsOut
         }
-        return raw.sorted(by: sort, preferring: options.preferredVolumes)
+        return raw.sorted(by: sort, preferring: options.preferredVolumes, holding: held)
     }
 
     /// Full rows, in the order of `instances`. Bounded by the caller's page size.
@@ -331,10 +337,34 @@ struct BrowseColumns: Sendable {
         return min(max(aspect, aspectRange.lowerBound), aspectRange.upperBound)
     }
 
-    func sorted(by sort: BrowseSort, preferring preferred: Set<VolumeID> = []) -> BrowseResult {
+    func sorted(
+        by sort: BrowseSort, preferring preferred: Set<VolumeID> = [], holding held: BrowseResult? = nil
+    ) -> BrowseResult {
         var order = uniqueRows(preferring: preferred)
         var flags = flags
         if let stacks { order = stacks.collapse(order, assets: assets, flags: &flags) }
+        if let held { hold(&order, as: held) } else { self.sort(&order, by: sort) }
+        return BrowseResult(
+            assetIDs: order.map { assets[Int($0)] },
+            instanceIDs: order.map { instances[Int($0)] },
+            aspects: order.map { aspects[Int($0)] },
+            colors: order.map { colors[Int($0)] },
+            flags: order.map { flags[Int($0)] },
+            durations: order.map { durations[Int($0)] },
+            // Most libraries turn nothing, so their results carry no rotations at all.
+            rotations: hasRotations ? order.map { rotations[Int($0)] } : [])
+    }
+
+    /// Puts rows in the order `held` has them, then new ones as they were added.
+    private func hold(_ order: inout [Int32], as held: BrowseResult) {
+        var positions = [Int64: Int64](minimumCapacity: held.count)
+        for (position, asset) in held.assetIDs.enumerated() { positions[asset] = Int64(position) }
+        // Instance IDs start at 1, so every new row sorts after every held one.
+        let keys = assets.indices.map { positions[assets[$0]] ?? Int64(held.count) + instances[$0] }
+        order.sort { keys[Int($0)] < keys[Int($1)] }
+    }
+
+    private func sort(_ order: inout [Int32], by sort: BrowseSort) {
         switch sort.key {
         case .date, .size, .duration:
             numericKeys.withUnsafeBufferPointer { keys in
@@ -365,15 +395,6 @@ struct BrowseColumns: Sendable {
             let untimed = order.filter { numericKeys[Int($0)] < 0 }
             order = timed + untimed
         }
-        return BrowseResult(
-            assetIDs: order.map { assets[Int($0)] },
-            instanceIDs: order.map { instances[Int($0)] },
-            aspects: order.map { aspects[Int($0)] },
-            colors: order.map { colors[Int($0)] },
-            flags: order.map { flags[Int($0)] },
-            durations: order.map { durations[Int($0)] },
-            // Most libraries turn nothing, so their results carry no rotations at all.
-            rotations: hasRotations ? order.map { rotations[Int($0)] } : [])
     }
 
     /// Rows to keep: one for each asset, the first on a preferred volume if any, else the first. A bitmap
